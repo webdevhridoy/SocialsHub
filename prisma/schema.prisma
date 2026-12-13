@@ -1,4 +1,4 @@
-// SocialsHub — M1 foundation + M2 Meta connection schema
+// SocialsHub — M1 foundation + M2 Meta connection + M3 composer/media schema
 // Hierarchy: Workspace (agency/business) -> Client/Brand -> Social accounts
 // Every tenant-owned record carries workspaceId; authorization is enforced
 // server-side in src/lib/tenant.ts on every request.
@@ -62,6 +62,8 @@ model User {
   accounts    Account[]
   sessions    Session[]
   memberships WorkspaceMember[]
+  uploadedMedia Media[]
+  createdPosts  Post[]
 
   @@map("users")
 }
@@ -123,6 +125,8 @@ model Workspace {
   members        WorkspaceMember[]
   clients        Client[]
   socialAccounts SocialAccount[]
+  media          Media[]
+  posts          Post[]
 
   @@map("workspaces")
 }
@@ -160,6 +164,8 @@ model Client {
   workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   brandProfile   BrandProfile?
   socialAccounts SocialAccount[]
+  media          Media[]
+  posts          Post[]
 
   @@unique([workspaceId, slug])
   @@index([workspaceId, status])
@@ -206,11 +212,135 @@ model SocialAccount {
   createdAt             DateTime            @default(now())
   updatedAt             DateTime            @updatedAt
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  client    Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client       Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  destinations PostDestination[]
 
   @@unique([workspaceId, platform, externalId])
   @@index([workspaceId, status])
   @@index([clientId, platform])
   @@map("social_accounts")
+}
+
+// ---------- Media library + composer (M3) ----------
+
+enum MediaType {
+  image
+  video
+}
+
+enum PostStatus {
+  draft
+  in_review
+  approved
+  scheduled
+  publishing
+  published
+  rejected
+  failed
+  cancelled
+  needs_reauthorization
+}
+
+enum PostDestinationStatus {
+  pending
+  scheduled
+  publishing
+  published
+  failed
+  cancelled
+}
+
+// One uploaded image/video in a client's media library.
+// storageKey is the Supabase Storage object key, or the local dev path
+// (public/uploads/...) when Supabase is not configured.
+model Media {
+  id          String    @id @default(cuid())
+  workspaceId String
+  clientId    String
+  uploaderId  String
+  url         String
+  storageKey  String
+  type        MediaType
+  mimeType    String
+  sizeBytes   Int
+  width       Int?
+  height      Int?
+  durationSec Float?
+  checksum    String // sha256 hex of the file contents
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  workspace Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client    Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  uploader  User        @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+  postMedia PostMedia[]
+
+  @@index([workspaceId, clientId, createdAt])
+  @@index([checksum])
+  @@map("media")
+}
+
+// A post being composed for one client. baseCaption is the master copy;
+// each destination carries its own adapted caption.
+model Post {
+  id          String     @id @default(cuid())
+  workspaceId String
+  clientId    String
+  createdById String
+  title       String
+  baseCaption String     @db.Text
+  status      PostStatus @default(draft)
+  scheduledAt DateTime? // stored in UTC, displayed in the client timezone
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client       Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdBy    User              @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  destinations PostDestination[]
+  postMedia    PostMedia[]
+
+  @@index([workspaceId, clientId, status])
+  @@index([status, scheduledAt])
+  @@map("posts")
+}
+
+// One publishing target of a post (one connected account). The M4 worker
+// publishes each destination independently; idempotencyKey prevents
+// double-posting on retries.
+model PostDestination {
+  id              String                @id @default(cuid())
+  postId          String
+  socialAccountId String
+  caption         String                @db.Text
+  status          PostDestinationStatus @default(pending)
+  externalPostId  String?
+  externalUrl     String?
+  error           String?               @db.Text
+  idempotencyKey  String                @unique
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  post          Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, socialAccountId])
+  @@index([status])
+  @@map("post_destinations")
+}
+
+model PostMedia {
+  id        String   @id @default(cuid())
+  postId    String
+  mediaId   String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  post  Post  @relation(fields: [postId], references: [id], onDelete: Cascade)
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, mediaId])
+  @@index([postId, sortOrder])
+  @@map("post_media")
 }

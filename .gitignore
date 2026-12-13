@@ -10,3 +10,6 @@ out/
 prisma/*.db
 next-env.d.ts
 *.tsbuildinfo
+
+# Local dev media uploads (M3 fallback when Supabase is not configured)
+public/uploads/
