@@ -1,5 +1,6 @@
 // SocialsHub — M1 foundation + M2 Meta connection + M3 composer/media
-// + M4 publishing worker + M5 calendar/queue times + M6 comments inbox schema
+// + M4 publishing worker + M5 calendar/queue times + M6 comments inbox
+// + M7 analytics schema
 // Hierarchy: Workspace (agency/business) -> Client/Brand -> Social accounts
 // Every tenant-owned record carries workspaceId; authorization is enforced
 // server-side in src/lib/tenant.ts on every request.
@@ -60,12 +61,13 @@ model User {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  accounts    Account[]
-  sessions    Session[]
-  memberships WorkspaceMember[]
-  uploadedMedia Media[]
-  createdPosts  Post[]
-  assignedComments Comment[] @relation("CommentAssignee")
+  accounts         Account[]
+  sessions         Session[]
+  memberships      WorkspaceMember[]
+  uploadedMedia    Media[]
+  createdPosts     Post[]
+  assignedComments Comment[]         @relation("CommentAssignee")
+  createdReports   Report[]
 
   @@map("users")
 }
@@ -124,13 +126,16 @@ model Workspace {
   createdAt DateTime      @default(now())
   updatedAt DateTime      @updatedAt
 
-  members        WorkspaceMember[]
-  clients        Client[]
-  socialAccounts SocialAccount[]
-  media          Media[]
-  posts          Post[]
-  comments       Comment[]
-  savedReplies   SavedReply[]
+  members         WorkspaceMember[]
+  clients         Client[]
+  socialAccounts  SocialAccount[]
+  media           Media[]
+  posts           Post[]
+  comments        Comment[]
+  savedReplies    SavedReply[]
+  accountInsights AccountInsightDaily[]
+  postInsights    PostInsight[]
+  reports         Report[]
 
   @@map("workspaces")
 }
@@ -167,13 +172,16 @@ model Client {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
-  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  brandProfile   BrandProfile?
-  socialAccounts SocialAccount[]
-  media          Media[]
-  posts          Post[]
-  comments       Comment[]
-  savedReplies   SavedReply[]
+  workspace       Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  brandProfile    BrandProfile?
+  socialAccounts  SocialAccount[]
+  media           Media[]
+  posts           Post[]
+  comments        Comment[]
+  savedReplies    SavedReply[]
+  accountInsights AccountInsightDaily[]
+  postInsights    PostInsight[]
+  reports         Report[]
 
   @@unique([workspaceId, slug])
   @@index([workspaceId, status])
@@ -220,10 +228,12 @@ model SocialAccount {
   createdAt             DateTime            @default(now())
   updatedAt             DateTime            @updatedAt
 
-  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  client       Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  destinations PostDestination[]
-  comments     Comment[]
+  workspace       Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client          Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  destinations    PostDestination[]
+  comments        Comment[]
+  accountInsights AccountInsightDaily[]
+  postInsights    PostInsight[]
 
   @@unique([workspaceId, platform, externalId])
   @@index([workspaceId, status])
@@ -337,6 +347,7 @@ model PostDestination {
 
   post          Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
   socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  insight       PostInsight?
 
   @@unique([postId, socialAccountId])
   @@index([status])
@@ -376,7 +387,6 @@ model JobLog {
   @@map("job_logs")
 }
 
-
 // ---------- Comments inbox (M6) ----------
 
 enum CommentStatus {
@@ -389,7 +399,7 @@ enum CommentStatus {
 // One Facebook Page / Instagram comment synced from Meta (Graph poll or
 // webhook). providerCommentId is Meta's id, unique per connected account.
 model Comment {
-  id                String        @id @default(cuid())
+  id                String         @id @default(cuid())
   workspaceId       String
   clientId          String
   socialAccountId   String
@@ -399,16 +409,16 @@ model Comment {
   parentProviderId  String? // set when this is a reply to another comment
   authorName        String
   authorId          String? // Meta user/IG id when Meta exposes it
-  text              String        @db.Text
+  text              String         @db.Text
   permalink         String?
-  status            CommentStatus @default(open)
-  isLead            Boolean       @default(false)
+  status            CommentStatus  @default(open)
+  isLead            Boolean        @default(false)
   leadReason        String?
   assignedToId      String?
   repliedAt         DateTime?
   providerCreatedAt DateTime
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
 
   workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   client        Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
@@ -453,4 +463,99 @@ model WebhookEvent {
 
   @@index([provider, eventType, createdAt])
   @@map("webhook_events")
+}
+
+// ---------- Analytics (M7) ----------
+
+// One row per connected account per day (client-timezone calendar date,
+// stored as a plain DATE). Metrics are nullable: Meta does not expose
+// every metric for every account type, and sync never fails wholesale
+// because one metric is unavailable — missing stays null, not zero.
+model AccountInsightDaily {
+  id              String   @id @default(cuid())
+  workspaceId     String
+  clientId        String
+  socialAccountId String
+  date            DateTime @db.Date
+  followers       Int? // snapshot at sync time (latest wins for the day)
+  reach           Int?
+  impressions     Int?
+  profileViews    Int?
+  engagedUsers    Int?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client        Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([socialAccountId, date])
+  @@index([workspaceId, clientId, date])
+  @@map("account_insights_daily")
+}
+
+// Latest known performance of one published post/media on one account.
+// postDestinationId links back to our own post when we published it;
+// null for posts discovered on the account that we did not publish.
+// engagement is computed at sync time and stored for cheap ranking:
+// reactions + comments + shares + saves (+ clicks when known).
+model PostInsight {
+  id                String    @id @default(cuid())
+  workspaceId       String
+  clientId          String
+  socialAccountId   String
+  postDestinationId String?   @unique
+  providerPostId    String
+  title             String?   @db.Text // caption excerpt for display
+  permalink         String?
+  publishedAt       DateTime?
+  reach             Int?
+  impressions       Int?
+  reactions         Int       @default(0)
+  comments          Int       @default(0)
+  shares            Int       @default(0)
+  saves             Int       @default(0)
+  videoViews        Int?
+  clicks            Int?
+  engagement        Int       @default(0)
+  fetchedAt         DateTime  @default(now())
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client          Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  socialAccount   SocialAccount    @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  postDestination PostDestination? @relation(fields: [postDestinationId], references: [id], onDelete: SetNull)
+
+  @@unique([socialAccountId, providerPostId])
+  @@index([workspaceId, clientId, engagement])
+  @@index([clientId, publishedAt])
+  @@map("post_insights")
+}
+
+enum ReportType {
+  weekly
+}
+
+// A generated client report (Markdown text, copy-friendly for
+// WhatsApp/email). Content is a snapshot — regenerating creates a
+// new row, history is kept.
+model Report {
+  id          String     @id @default(cuid())
+  workspaceId String
+  clientId    String
+  type        ReportType @default(weekly)
+  periodStart DateTime
+  periodEnd   DateTime
+  content     String     @db.Text
+  createdById String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client    Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdBy User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, clientId, createdAt])
+  @@map("reports")
 }
