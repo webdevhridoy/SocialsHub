@@ -10,6 +10,9 @@ export const CLIENT_COOKIE = "sh_client";
 /** Roles allowed to manage clients/workspace settings in M1. */
 export const MANAGER_ROLES: WorkspaceRole[] = ["owner", "admin", "manager"];
 
+/** Roles allowed to activate ads / change the ad budget cap (M8). */
+export const OWNER_ADMIN_ROLES: WorkspaceRole[] = ["owner", "admin"];
+
 /** Roles allowed to create/edit content (media uploads, post drafts) in M3. */
 export const EDITOR_ROLES: WorkspaceRole[] = [
   "owner",

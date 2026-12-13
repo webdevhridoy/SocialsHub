@@ -33,7 +33,9 @@ const DIALOG_BASE = `https://www.facebook.com/${META_GRAPH_VERSION}/dialog/oauth
  * Permissions requested at connect time (master plan §7).
  * M6 added pages_manage_engagement + instagram_manage_comments for the
  * comments inbox; M7 added read_insights + instagram_manage_insights
- * for analytics — accounts connected before each milestone must
+ * for analytics; M8 added ads_read + ads_management for ads (public
+ * SaaS use of ads permissions needs Meta App Review) — accounts
+ * connected before each milestone must
  * reconnect once to grant the new scopes (the affected actions fail
  * with a clear permission message until then).
  */
@@ -47,6 +49,8 @@ export const META_SCOPES = [
   "instagram_manage_comments",
   "read_insights",
   "instagram_manage_insights",
+  "ads_read",
+  "ads_management",
 ] as const;
 
 export class MetaApiError extends Error {
@@ -200,6 +204,7 @@ export const metaProvider: SocialProvider = {
             readEngagement: true,
             comments: true, // M6 pages_manage_engagement
             insights: true, // M7 read_insights / instagram_manage_insights
+            ads: true, // M8 ads_read / ads_management
           },
         });
         const ig = fbPage.instagram_business_account;
@@ -222,6 +227,7 @@ export const metaProvider: SocialProvider = {
               readEngagement: true,
               comments: true, // M6 instagram_manage_comments
               insights: true, // M7 read_insights / instagram_manage_insights
+              ads: true, // M8 ads_read / ads_management
             },
           });
         }

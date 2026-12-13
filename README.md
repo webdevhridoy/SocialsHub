@@ -15,7 +15,7 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 - Supabase Storage for media (M3; local `public/uploads` dev fallback)
 - BullMQ + Redis for scheduled publishing / background jobs (M4)
 
-## Status: M7 — Analytics
+## Status: M8 — Ads (safety-first)
 
 M1 (foundation): landing page, register/login, protected dashboard shell,
 workspace + client switcher, clients CRUD with brand profiles, workspace
@@ -46,7 +46,6 @@ Reels containers with bounded status polling and permalink capture. Media
 must have a public URL (Supabase Storage) — local `/uploads` media fails
 with a clear `media_not_public` error. Retryable failures retry up to 5
 attempts with exponential backoff; every attempt writes a `JobLog` row.
-Ads remains an honest "coming in M8" placeholder.
 
 M5 (calendar + batch approval): month/week content calendar per client
 (client timezone, status filters, post chips linking to the composer),
@@ -87,6 +86,53 @@ days) and recent post/media insights; every metric is fetched
 independently, so a metric Meta does not expose for an account is
 stored as null with a warning instead of failing the sync.
 Aggregation is pure and covered by `npx tsx scripts/test-analytics.ts`.
+
+M8 (ads, safety-first): boost a published Facebook/Instagram post
+from `/dashboard/ads` — objective, audience (age/gender/countries/
+interests), daily budget in BDT and duration, with a review summary
+showing maximum possible spend. Ad accounts are discovered during
+Connect Meta (`/me/adaccounts`, needs the user token) and assigned
+to clients on the Accounts page; spend/impressions/clicks/results
+sync into daily snapshots. Pure money/payload logic is covered by
+`npx tsx scripts/test-ads.ts`.
+
+### Ads safety rules (M8, non-negotiable)
+
+- **Everything is created PAUSED.** Campaign, ad set and ad payloads
+  hard-code `status: "PAUSED"` in `src/lib/ads.ts` (no parameter can
+  change it), re-asserted in `src/lib/meta-ads.ts` immediately before
+  each Marketing API request, and asserted in tests. A created boost
+  spends ৳0.
+- **Activation is owner/admin only** and requires typing the exact
+  daily budget as confirmation. It is the only code path that can
+  send `ACTIVE`; there is no auto-activation anywhere. Partial
+  activation failure rolls everything back to PAUSED, and partial
+  creation failure records the provider ids, marks the campaign
+  failed, and explicitly pauses anything created.
+- **Workspace daily budget cap** (`Workspace.maxDailyAdBudgetMinor`,
+  default 500000 = ৳5,000/day) is enforced server-side on campaign
+  creation AND re-checked at activation. Only the workspace owner
+  can change the cap (Ads page).
+- **Pause is manager+** so spend can always be stopped quickly.
+  Every ads mutation (create/activate/pause/cap/assign/sync) writes
+  a `JobLog` audit entry with budget, cap and actor.
+- Money is integer minor units (poisha) end to end; BDT parsing for
+  budget/confirmation fields is strict (`500`, `500.50`, `1,000`,
+  `৳500` — anything ambiguous is rejected).
+
+### Ads permissions (M8)
+
+Ads need `ads_read` + `ads_management`, now in the OAuth scope list.
+**Accounts connected before M8 must reconnect once** (Accounts page →
+Connect Meta) to grant them — ad-account discovery runs during that
+connect, because it needs the user token (which is deliberately not
+stored). The connecting user also needs an ads role on the ad
+account in Meta Business Settings. **Public SaaS use of ads
+permissions requires Meta App Review** (and likely Business
+Verification); own-brand use works with the owner's own Meta app
+and ad accounts first. Leads/Sales objectives may additionally need
+a lead form / pixel on the ad account — if Meta rejects creation,
+the campaign is marked failed and anything created stays PAUSED.
 
 ### Analytics permissions (M7)
 

@@ -1,6 +1,6 @@
 // SocialsHub — M1 foundation + M2 Meta connection + M3 composer/media
 // + M4 publishing worker + M5 calendar/queue times + M6 comments inbox
-// + M7 analytics schema
+// + M7 analytics + M8 ads (safety-first) schema
 // Hierarchy: Workspace (agency/business) -> Client/Brand -> Social accounts
 // Every tenant-owned record carries workspaceId; authorization is enforced
 // server-side in src/lib/tenant.ts on every request.
@@ -117,14 +117,18 @@ model VerificationToken {
 // ---------- Tenancy ----------
 
 model Workspace {
-  id        String        @id @default(cuid())
-  name      String
-  slug      String        @unique
-  type      WorkspaceType @default(agency)
-  logoUrl   String?
-  timezone  String        @default("Asia/Dhaka")
-  createdAt DateTime      @default(now())
-  updatedAt DateTime      @updatedAt
+  id                    String        @id @default(cuid())
+  name                  String
+  slug                  String        @unique
+  type                  WorkspaceType @default(agency)
+  logoUrl               String?
+  timezone              String        @default("Asia/Dhaka")
+  // M8: hard daily ad budget cap in minor units (poisha/cents).
+  // Default 500000 = 5,000 BDT/day. Enforced server-side on every
+  // campaign create AND activation; only the owner can change it.
+  maxDailyAdBudgetMinor Int           @default(500000)
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
 
   members         WorkspaceMember[]
   clients         Client[]
@@ -136,6 +140,8 @@ model Workspace {
   accountInsights AccountInsightDaily[]
   postInsights    PostInsight[]
   reports         Report[]
+  adAccounts      AdAccount[]
+  adCampaigns     AdCampaign[]
 
   @@map("workspaces")
 }
@@ -182,6 +188,8 @@ model Client {
   accountInsights AccountInsightDaily[]
   postInsights    PostInsight[]
   reports         Report[]
+  adAccounts      AdAccount[]
+  adCampaigns     AdCampaign[]
 
   @@unique([workspaceId, slug])
   @@index([workspaceId, status])
@@ -234,6 +242,7 @@ model SocialAccount {
   comments        Comment[]
   accountInsights AccountInsightDaily[]
   postInsights    PostInsight[]
+  adAccounts      AdAccount[]
 
   @@unique([workspaceId, platform, externalId])
   @@index([workspaceId, status])
@@ -348,6 +357,7 @@ model PostDestination {
   post          Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
   socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
   insight       PostInsight?
+  ads           Ad[]
 
   @@unique([postId, socialAccountId])
   @@index([status])
@@ -558,4 +568,131 @@ model Report {
 
   @@index([workspaceId, clientId, createdAt])
   @@map("reports")
+}
+
+// ---------- Ads (M8, safety-first) ----------
+
+// Lifecycle shared by campaign/ad set/ad. Everything is created
+// "paused" on Meta (status=PAUSED in every create payload — asserted
+// in src/lib/ads.ts + tests); "active" is only reachable through the
+// explicit owner/admin activation action with budget confirmation.
+enum AdStatus {
+  draft
+  paused
+  active
+  failed
+  completed
+}
+
+// A Meta ad account discovered via /me/adaccounts. clientId is null
+// until assigned to a brand; socialAccountId links the connected
+// account whose decrypted token authorizes Marketing API calls.
+model AdAccount {
+  id                String   @id @default(cuid())
+  workspaceId       String
+  clientId          String?
+  socialAccountId   String?
+  providerAccountId String // Meta act_ id without the "act_" prefix
+  name              String
+  currency          String   @default("BDT")
+  timezoneName      String?
+  accountStatus     Int? // Meta account_status (1 = active)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client        Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  socialAccount SocialAccount? @relation(fields: [socialAccountId], references: [id], onDelete: SetNull)
+  campaigns     AdCampaign[]
+
+  @@unique([workspaceId, providerAccountId])
+  @@index([workspaceId, clientId])
+  @@map("ad_accounts")
+}
+
+model AdCampaign {
+  id                  String   @id @default(cuid())
+  workspaceId         String
+  clientId            String
+  adAccountId         String
+  providerCampaignId  String?
+  name                String
+  objective           String // Meta OUTCOME_* objective
+  status              AdStatus @default(draft)
+  specialAdCategories String[] @default([])
+  error               String?  @db.Text // last failure note (partial create etc.)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client    Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  adAccount AdAccount           @relation(fields: [adAccountId], references: [id], onDelete: Cascade)
+  adSets    AdSet[]
+  insights  AdInsightSnapshot[]
+
+  @@index([workspaceId, clientId, status])
+  @@map("ad_campaigns")
+}
+
+model AdSet {
+  id                  String    @id @default(cuid())
+  campaignId          String
+  providerAdSetId     String?
+  name                String
+  dailyBudgetMinor    Int // minor units (poisha/cents), cap-checked
+  lifetimeBudgetMinor Int?
+  startAt             DateTime
+  endAt               DateTime?
+  targeting           Json      @default("{}")
+  optimizationGoal    String
+  billingEvent        String    @default("IMPRESSIONS")
+  status              AdStatus  @default(draft)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  campaign AdCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  ads      Ad[]
+
+  @@index([campaignId])
+  @@map("ad_sets")
+}
+
+model Ad {
+  id                 String   @id @default(cuid())
+  adSetId            String
+  providerAdId       String?
+  providerCreativeId String?
+  postDestinationId  String? // boosted published post, when applicable
+  name               String
+  creativeSpec       Json     @default("{}")
+  status             AdStatus @default(draft)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  adSet           AdSet            @relation(fields: [adSetId], references: [id], onDelete: Cascade)
+  postDestination PostDestination? @relation(fields: [postDestinationId], references: [id], onDelete: SetNull)
+
+  @@index([adSetId])
+  @@map("ads")
+}
+
+// Daily spend/results snapshot per campaign from Marketing API
+// insights (level=campaign, time_increment=1). spendMinor is in the
+// ad account currency's minor units.
+model AdInsightSnapshot {
+  id          String   @id @default(cuid())
+  campaignId  String
+  date        DateTime @db.Date
+  spendMinor  Int      @default(0)
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  results     Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  campaign AdCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, date])
+  @@index([campaignId, date])
+  @@map("ad_insight_snapshots")
 }

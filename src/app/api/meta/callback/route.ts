@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { verifyOAuthState } from "@/lib/oauth-state";
 import { MetaApiError, metaProvider } from "@/lib/providers/meta";
 import { MANAGER_ROLES, requireUser, requireWorkspaceMember } from "@/lib/tenant";
+import { discoverAdAccounts } from "@/lib/meta-ads";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,7 @@ export async function GET(request: NextRequest) {
     }
 
     const now = new Date();
+    let firstFacebookAccountId: string | null = null;
     for (const account of discovered) {
       const data = {
         clientId: state.clientId,
@@ -63,7 +65,7 @@ export async function GET(request: NextRequest) {
         capabilities: account.capabilities,
         lastSyncedAt: now,
       };
-      await prisma.socialAccount.upsert({
+      const saved = await prisma.socialAccount.upsert({
         where: {
           workspaceId_platform_externalId: {
             workspaceId: state.workspaceId,
@@ -79,6 +81,23 @@ export async function GET(request: NextRequest) {
         },
         update: data,
       });
+      if (account.platform === "facebook" && !firstFacebookAccountId) {
+        firstFacebookAccountId = saved.id;
+      }
+    }
+
+    // M8: ad-account discovery needs the user token, which is only
+    // available here (M2 deliberately does not store it). Best-effort:
+    // a failure (e.g. ads scopes declined) must not break connecting
+    // Pages/IG — the Accounts page can retry / reconnect later.
+    const adDiscovery = await discoverAdAccounts({
+      accessToken: longLived.accessToken,
+      workspaceId: state.workspaceId,
+      defaultClientId: state.clientId,
+      socialAccountId: firstFacebookAccountId,
+    });
+    if (!adDiscovery.ok) {
+      console.error("Ad account discovery skipped:", adDiscovery.error);
     }
 
     accountsUrl.searchParams.set("success", String(discovered.length));

@@ -1,4 +1,8 @@
 import { disconnectSocialAccount } from "@/lib/actions/social-account-actions";
+import {
+  assignAdAccountAction,
+  syncAdAccountsAction,
+} from "@/lib/actions/ads-actions";
 import { isEncryptionConfigured } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { isMetaConfigured } from "@/lib/providers/meta";
@@ -53,7 +57,12 @@ function StatusBadge({ status }: { status: string }) {
 export default async function AccountsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ success?: string; error?: string; disconnected?: string }>;
+  searchParams: Promise<{
+    success?: string;
+    error?: string;
+    disconnected?: string;
+    msg?: string;
+  }>;
 }) {
   const params = await searchParams;
   const { membership, workspace, client } = await getActiveContext();
@@ -77,6 +86,14 @@ export default async function AccountsPage({
           },
         })
       : [];
+
+  const adAccounts = workspace
+    ? await prisma.adAccount.findMany({
+        where: { workspaceId: workspace.id },
+        orderBy: { name: "asc" },
+        include: { client: { select: { id: true, name: true } } },
+      })
+    : [];
 
   const timezone = client?.timezone ?? workspace?.timezone ?? "Asia/Dhaka";
 
@@ -108,9 +125,19 @@ export default async function AccountsPage({
           Account disconnected and its token removed.
         </p>
       ) : null}
-      {params.error ? (
+      {params.msg ? (
+        <p className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+          {params.msg}
+        </p>
+      ) : null}
+      {params.error && !ERROR_MESSAGES[params.error] ? (
         <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
-          {ERROR_MESSAGES[params.error] ?? "Something went wrong. Please try again."}
+          {params.error}
+        </p>
+      ) : null}
+      {params.error && ERROR_MESSAGES[params.error] ? (
+        <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          {ERROR_MESSAGES[params.error]}
         </p>
       ) : null}
 
@@ -208,6 +235,77 @@ export default async function AccountsPage({
                     <Button type="submit" variant="secondary">
                       Disconnect
                     </Button>
+                  </form>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Ad accounts (M8)</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Discovered during Connect Meta (needs{" "}
+              <code>ads_read</code>/<code>ads_management</code> — reconnect once
+              if you connected before M8; public SaaS use needs Meta App
+              Review). Assign each ad account to a client before boosting.
+              Campaigns are always created PAUSED.
+            </p>
+          </div>
+          {canManage && client ? (
+            <form action={syncAdAccountsAction}>
+              <input type="hidden" name="clientId" value={client.id} />
+              <input type="hidden" name="returnTo" value="/dashboard/accounts" />
+              <Button type="submit" variant="secondary">Sync ad accounts</Button>
+            </form>
+          ) : null}
+        </div>
+        {adAccounts.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-600">
+            No ad accounts discovered yet. Click <strong>Connect Meta</strong>{" "}
+            above and grant the ads permissions — discovery runs during connect.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-slate-100">
+            {adAccounts.map((adAccount) => (
+              <li key={adAccount.id} className="flex flex-wrap items-center gap-3 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-slate-900">
+                    {adAccount.name}{" "}
+                    <span className="font-normal text-slate-500">
+                      · act_{adAccount.providerAccountId} · {adAccount.currency}
+                      {adAccount.timezoneName ? ` · ${adAccount.timezoneName}` : ""}
+                      {adAccount.accountStatus !== null && adAccount.accountStatus !== 1
+                        ? ` · Meta status ${adAccount.accountStatus} (not active)`
+                        : ""}
+                    </span>
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Assigned to: {adAccount.client?.name ?? "— unassigned —"}
+                  </p>
+                </div>
+                {canManage && client && workspace ? (
+                  <form action={assignAdAccountAction} className="flex items-center gap-2">
+                    <input type="hidden" name="clientId" value={client.id} />
+                    <input type="hidden" name="adAccountId" value={adAccount.id} />
+                    <input type="hidden" name="returnTo" value="/dashboard/accounts" />
+                    <select
+                      name="targetClientId"
+                      defaultValue={adAccount.clientId ?? ""}
+                      aria-label={`Assign ${adAccount.name} to a client`}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="">Unassigned</option>
+                      {workspace.clients.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <Button type="submit" variant="secondary">Assign</Button>
                   </form>
                 ) : null}
               </li>
