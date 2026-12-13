@@ -15,13 +15,36 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 - Supabase Storage for media (M3)
 - BullMQ + Redis for scheduled publishing / background jobs (M4)
 
-## Status: M1 — Foundation
+## Status: M2 — Meta connection
 
-Implemented: landing page, register/login, protected dashboard shell with
-sidebar, workspace + client switcher, clients list with create/edit and brand
-profiles, workspace settings with team list, tenant isolation enforced
-server-side on every query/mutation. Calendar, Composer, Media, Inbox, Ads,
-Analytics and Accounts are honest "coming in Mx" placeholders.
+M1 (foundation): landing page, register/login, protected dashboard shell,
+workspace + client switcher, clients CRUD with brand profiles, workspace
+settings, tenant isolation enforced server-side.
+
+M2 (Meta connection): Connect Meta OAuth flow (`/api/meta/connect` →
+`/api/meta/callback`) with HMAC-signed state bound to user/workspace/client,
+Facebook Page + linked Instagram Business account discovery, AES-256-GCM
+encrypted token storage (`TOKEN_ENCRYPTION_KEY`), Accounts page listing
+connected accounts per client with status/expiry and disconnect (clears
+tokens). Calendar, Composer, Media, Inbox, Ads and Analytics remain honest
+"coming in Mx" placeholders.
+
+### Meta app setup (one-time, required for M2)
+
+1. Create an app at https://developers.facebook.com/apps and add the
+   **Facebook Login** product.
+2. Facebook Login → Settings → Valid OAuth Redirect URIs: add
+   `http://localhost:3000/api/meta/callback` (your real domain in production).
+3. In `.env` set `META_APP_ID`, `META_APP_SECRET`,
+   `META_REDIRECT_URI="http://localhost:3000/api/meta/callback"`, and
+   `TOKEN_ENCRYPTION_KEY` (generate: `openssl rand -base64 32`).
+4. Restart, open Dashboard → Accounts, click **Connect Meta**, and approve
+   the requested permissions (`pages_show_list`, `pages_read_engagement`,
+   `pages_manage_posts`, `instagram_basic`, `instagram_content_publish`).
+
+Notes: Page tokens derived from a long-lived user token do not expire;
+Instagram rows store the linked Page token (IG Graph API calls use it).
+Public SaaS use needs Meta App Review for these permissions.
 
 ## Setup
 

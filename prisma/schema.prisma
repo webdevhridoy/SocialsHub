@@ -1,5 +1,5 @@
-// SocialsHub — M1 foundation schema
-// Hierarchy: Workspace (agency/business) -> Client/Brand -> (M2+) Social accounts
+// SocialsHub — M1 foundation + M2 Meta connection schema
+// Hierarchy: Workspace (agency/business) -> Client/Brand -> Social accounts
 // Every tenant-owned record carries workspaceId; authorization is enforced
 // server-side in src/lib/tenant.ts on every request.
 
@@ -33,6 +33,17 @@ enum ClientStatus {
   active
   paused
   archived
+}
+
+enum SocialPlatform {
+  facebook
+  instagram
+}
+
+enum SocialAccountStatus {
+  connected
+  needs_reauthorization
+  disconnected
 }
 
 // ---------- Auth.js models ----------
@@ -109,8 +120,9 @@ model Workspace {
   createdAt DateTime      @default(now())
   updatedAt DateTime      @updatedAt
 
-  members WorkspaceMember[]
-  clients Client[]
+  members        WorkspaceMember[]
+  clients        Client[]
+  socialAccounts SocialAccount[]
 
   @@map("workspaces")
 }
@@ -145,8 +157,9 @@ model Client {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
-  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  brandProfile BrandProfile?
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  brandProfile   BrandProfile?
+  socialAccounts SocialAccount[]
 
   @@unique([workspaceId, slug])
   @@index([workspaceId, status])
@@ -168,4 +181,36 @@ model BrandProfile {
   client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
   @@map("brand_profiles")
+}
+
+// ---------- Social accounts (M2: Meta) ----------
+
+// One row per connected Facebook Page or Instagram Business account.
+// Tokens are AES-256-GCM encrypted (src/lib/crypto.ts) and never leave the server.
+model SocialAccount {
+  id                    String              @id @default(cuid())
+  workspaceId           String
+  clientId              String
+  platform              SocialPlatform
+  externalId            String // Facebook Page id or Instagram Business account id
+  name                  String
+  username              String?
+  profileUrl            String?
+  accessTokenEncrypted  String?             @db.Text
+  refreshTokenEncrypted String?             @db.Text
+  scopes                String[]            @default([])
+  tokenExpiresAt        DateTime?
+  status                SocialAccountStatus @default(connected)
+  capabilities          Json                @default("{}")
+  lastSyncedAt          DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client    Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, platform, externalId])
+  @@index([workspaceId, status])
+  @@index([clientId, platform])
+  @@map("social_accounts")
 }
