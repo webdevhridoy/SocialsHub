@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { PostStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { enqueuePublish } from "@/lib/queue";
 import {
   EDITOR_ROLES,
   MANAGER_ROLES,
@@ -247,6 +248,29 @@ export async function savePost(formData: FormData) {
       });
     }
   });
+
+  // M4: enqueue one publish job per destination. Enqueue failures must
+  // not fail scheduling — the worker sweep re-enqueues due destinations
+  // from the DB, so the scheduled rows above are the source of truth.
+  if (data.intent === "schedule" && scheduledAt) {
+    const destinations = await prisma.postDestination.findMany({
+      where: { postId, status: "scheduled" },
+      select: { id: true, idempotencyKey: true },
+    });
+    const results = await Promise.allSettled(
+      destinations.map((d) =>
+        enqueuePublish(d.id, scheduledAt, d.idempotencyKey),
+      ),
+    );
+    for (const result of results) {
+      if (result.status === "rejected") {
+        console.warn(
+          "[composer] Failed to enqueue publish job; worker sweep will recover:",
+          result.reason instanceof Error ? result.reason.message : result.reason,
+        );
+      }
+    }
+  }
 
   revalidatePath("/dashboard/composer");
   redirect(
