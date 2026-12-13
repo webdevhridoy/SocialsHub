@@ -10,6 +10,15 @@ export const CLIENT_COOKIE = "sh_client";
 /** Roles allowed to manage clients/workspace settings in M1. */
 export const MANAGER_ROLES: WorkspaceRole[] = ["owner", "admin", "manager"];
 
+/** Roles allowed to create/edit content (media uploads, post drafts) in M3. */
+export const EDITOR_ROLES: WorkspaceRole[] = [
+  "owner",
+  "admin",
+  "manager",
+  "editor",
+  "designer",
+];
+
 export async function requireUser() {
   const session = await auth();
   if (!session?.user?.id) redirect("/login");

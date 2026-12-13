@@ -12,10 +12,10 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 - Next.js (App Router) + TypeScript (strict) + Tailwind CSS
 - Prisma + PostgreSQL
 - Auth.js (NextAuth v5), email/password credentials, bcrypt hashing
-- Supabase Storage for media (M3)
+- Supabase Storage for media (M3; local `public/uploads` dev fallback)
 - BullMQ + Redis for scheduled publishing / background jobs (M4)
 
-## Status: M2 — Meta connection
+## Status: M3 — Composer + media library
 
 M1 (foundation): landing page, register/login, protected dashboard shell,
 workspace + client switcher, clients CRUD with brand profiles, workspace
@@ -26,8 +26,24 @@ M2 (Meta connection): Connect Meta OAuth flow (`/api/meta/connect` →
 Facebook Page + linked Instagram Business account discovery, AES-256-GCM
 encrypted token storage (`TOKEN_ENCRYPTION_KEY`), Accounts page listing
 connected accounts per client with status/expiry and disconnect (clears
-tokens). Calendar, Composer, Media, Inbox, Ads and Analytics remain honest
+tokens).
+
+M3 (composer + media): per-client media library (upload image/video with
+type/size validation + sha256 checksum, Supabase Storage via REST or a
+dev-only local `public/uploads` fallback with a UI warning), post composer
+with per-destination captions, "Adapt for Instagram" helper (strips links,
+appends hashtags), media picker, FB/IG live preview, draft → in review →
+approve+schedule flow with role gates (editor+ create/edit, manager+
+approve/schedule), posts table, tenant isolation throughout. Publishing
+itself is M4; Calendar, Inbox, Ads and Analytics remain honest
 "coming in Mx" placeholders.
+
+### Media storage setup (M3)
+
+Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and optionally
+`SUPABASE_STORAGE_BUCKET` (default `media`) in `.env`, and create a public
+bucket with that name in Supabase Storage. Without them, uploads fall back
+to local `public/uploads/` — dev only, lost on redeploy.
 
 ### Meta app setup (one-time, required for M2)
 
