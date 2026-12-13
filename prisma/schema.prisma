@@ -1,6 +1,6 @@
 // SocialsHub — M1 foundation + M2 Meta connection + M3 composer/media
 // + M4 publishing worker + M5 calendar/queue times + M6 comments inbox
-// + M7 analytics + M8 ads (safety-first) schema
+// + M7 analytics + M8 ads (safety-first) + M9 AI marketing agent schema
 // Hierarchy: Workspace (agency/business) -> Client/Brand -> Social accounts
 // Every tenant-owned record carries workspaceId; authorization is enforced
 // server-side in src/lib/tenant.ts on every request.
@@ -68,6 +68,7 @@ model User {
   createdPosts     Post[]
   assignedComments Comment[]         @relation("CommentAssignee")
   createdReports   Report[]
+  approvedAiTasks  AiTask[]          @relation("AiTaskApprover")
 
   @@map("users")
 }
@@ -142,6 +143,8 @@ model Workspace {
   reports         Report[]
   adAccounts      AdAccount[]
   adCampaigns     AdCampaign[]
+  aiAgentSettings AiAgentSettings[]
+  aiTasks         AiTask[]
 
   @@map("workspaces")
 }
@@ -190,6 +193,9 @@ model Client {
   reports         Report[]
   adAccounts      AdAccount[]
   adCampaigns     AdCampaign[]
+  aiAgentSettings AiAgentSettings?
+  aiTasks         AiTask[]
+  aiGenerations   AiGeneration[]
 
   @@unique([workspaceId, slug])
   @@index([workspaceId, status])
@@ -695,4 +701,89 @@ model AdInsightSnapshot {
   @@unique([campaignId, date])
   @@index([campaignId, date])
   @@map("ad_insight_snapshots")
+}
+
+// ---------- AI marketing agent (M9) ----------
+
+// AI output is untrusted data: it is schema-validated in
+// src/lib/ai-agent.ts and only ever executed through the existing
+// tenant/role-checked server actions. Ads/spend/deletes/DMs are
+// always human-gated regardless of autonomyLevel (0-4).
+model AiAgentSettings {
+  id                String   @id @default(cuid())
+  workspaceId       String
+  clientId          String   @unique
+  autonomyLevel     Int      @default(1) // 0 recommendations .. 4 execute within limits
+  enabled           Boolean  @default(true)
+  weeklyPostsTarget Int      @default(14)
+  language          String   @default("bn") // bn | en | banglish
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client    Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@map("ai_agent_settings")
+}
+
+enum AiTaskType {
+  weekly_plan
+  caption
+  reply_suggestion
+  boost_suggestion
+  analysis
+}
+
+enum AiTaskStatus {
+  proposed
+  approved
+  rejected
+  executed
+  failed
+}
+
+// One AI proposal awaiting / having received a human decision.
+// payload holds the validated plan/suggestion JSON (never secrets).
+model AiTask {
+  id            String       @id @default(cuid())
+  workspaceId   String
+  clientId      String
+  type          AiTaskType
+  status        AiTaskStatus @default(proposed)
+  title         String
+  payload       Json         @default("{}")
+  resultSummary String?      @db.Text
+  approvedById  String?
+  executedAt    DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client      Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  approvedBy  User?          @relation("AiTaskApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  generations AiGeneration[]
+
+  @@index([workspaceId, clientId, status, createdAt])
+  @@map("ai_tasks")
+}
+
+// One model call, for cost/usage audit. costMinorUsd is US cents.
+model AiGeneration {
+  id               String   @id @default(cuid())
+  workspaceId      String
+  clientId         String
+  taskId           String?
+  model            String
+  purpose          String // weekly_plan | caption | reply_suggestion
+  promptTokens     Int?
+  completionTokens Int?
+  costMinorUsd     Int?
+  createdAt        DateTime @default(now())
+
+  client Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  task   AiTask? @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, clientId, createdAt])
+  @@map("ai_generations")
 }

@@ -15,7 +15,7 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 - Supabase Storage for media (M3; local `public/uploads` dev fallback)
 - BullMQ + Redis for scheduled publishing / background jobs (M4)
 
-## Status: M8 — Ads (safety-first)
+## Status: M9 — AI marketing agent
 
 M1 (foundation): landing page, register/login, protected dashboard shell,
 workspace + client switcher, clients CRUD with brand profiles, workspace
@@ -95,6 +95,44 @@ Connect Meta (`/me/adaccounts`, needs the user token) and assigned
 to clients on the Accounts page; spend/impressions/clicks/results
 sync into daily snapshots. Pure money/payload logic is covered by
 `npx tsx scripts/test-ads.ts`.
+
+M9 (AI marketing agent): per-client agent at `/dashboard/agent` —
+autonomy settings (0–4), weekly content-plan generation, boost
+suggestions from top posts, plus AI caption help in the composer and
+AI reply drafts in the inbox. AI output is untrusted data: strict
+schema validation (`src/lib/ai-agent.ts`), an invented-price filter
+(any ৳/tk/BDT amount not present in brand context is flagged in the
+UI), prompt-injection delimiters around comment/post text, and no
+tokens/secrets in prompts. Plans land as PROPOSED `AiTask`s; a
+manager approves them into in-review posts with queue-slot times for
+batch approval (direct scheduling only at autonomy ≥ 3 with the
+approver's checkbox). Approving a boost suggestion only records the
+decision and hands off to the Ads page — creation stays paused-first
+and activation owner/admin-only (M8). Model calls log usage/cost
+(`ai_generations`). Pure logic is covered by
+`npx tsx scripts/test-ai-agent.ts`.
+
+### AI agent autonomy + OpenAI setup (M9)
+
+| Level | Meaning |
+|---|---|
+| 0 | Recommendations only — creates nothing |
+| 1 | Drafts & reports (default) — plans/captions/replies for approval |
+| 2 | Schedule approved content into queue slots |
+| 3 | Publish approved content — approver may schedule in one step |
+| 4 | Execute within configured limits |
+
+At **every** level, ads activation, spend, budget changes, deletes,
+DMs and sending replies always need explicit human approval; the
+agent never gets direct DB/API access, only the tenant/role-checked
+server actions.
+
+Set `OPENAI_API_KEY` in the server environment to enable AI
+generation (`OPENAI_MODEL` optional, default `gpt-4o-mini` — a
+weekly plan costs well under a cent at mini rates; usage is logged
+per generation). **Without a key** (or on AI error/invalid output)
+the agent uses a deterministic Bangla template fallback built from
+the brand profile, clearly labeled in the UI, with no prices.
 
 ### Ads safety rules (M8, non-negotiable)
 

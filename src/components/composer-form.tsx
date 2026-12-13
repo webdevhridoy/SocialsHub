@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { savePost } from "@/lib/actions/post-actions";
+import { captionAssistAction } from "@/lib/actions/ai-actions";
 import { Button, Card, Input, Label, Textarea } from "@/components/ui/primitives";
 
 export interface ComposerAccount {
@@ -80,6 +81,39 @@ export function ComposerForm({
     initial?.destinations[0]?.socialAccountId ?? accounts[0]?.id ?? null,
   );
 
+  const [aiNote, setAiNote] = useState<string | null>(null);
+  const [aiPending, startAi] = useTransition();
+
+  function runAiCaption() {
+    startAi(async () => {
+      const result = await captionAssistAction(clientId, title || baseCaption || clientName);
+      if (result.ok && result.caption) {
+        const suggestion = result.caption;
+        if (!title) setTitle(suggestion.title);
+        setBaseCaption(suggestion.captionBn);
+        if (suggestion.hashtags.length > 0) setHashtags(suggestion.hashtags.join(" "));
+        setCaptions((prev) => {
+          const next = { ...prev };
+          for (const account of accounts) {
+            next[account.id] =
+              account.platform === "instagram" && suggestion.captionIg
+                ? suggestion.captionIg
+                : suggestion.captionBn;
+          }
+          return next;
+        });
+        setAiNote(
+          (result.source === "openai" ? "AI caption inserted — review before saving." : `Template caption inserted (${result.note ?? "fallback"}) — review before saving.`) +
+            (result.priceFlags.length > 0
+              ? ` ⚠ Possible invented price: ${result.priceFlags.join(", ")} — verify!`
+              : ""),
+        );
+      } else {
+        setAiNote(result.note ?? "AI caption failed.");
+      }
+    });
+  }
+
   const previewAccount = accounts.find((a) => a.id === previewAccountId) ?? null;
   const previewCaption = previewAccount
     ? (captions[previewAccount.id] ?? baseCaption)
@@ -138,6 +172,15 @@ export function ComposerForm({
               disabled={!canEdit}
             />
           </div>
+
+          {canEdit ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="button" variant="secondary" onClick={runAiCaption} disabled={aiPending}>
+                {aiPending ? "Writing…" : "✨ AI caption (from title/topic)"}
+              </Button>
+              {aiNote ? <span className="text-xs text-slate-600">{aiNote}</span> : null}
+            </div>
+          ) : null}
 
           <div>
             <Label htmlFor="hashtags">Hashtags (used by “Adapt for Instagram”)</Label>
