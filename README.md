@@ -15,7 +15,7 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 - Supabase Storage for media (M3; local `public/uploads` dev fallback)
 - BullMQ + Redis for scheduled publishing / background jobs (M4)
 
-## Status: M6 — Comments inbox
+## Status: M7 — Analytics
 
 M1 (foundation): landing page, register/login, protected dashboard shell,
 workspace + client switcher, clients CRUD with brand profiles, workspace
@@ -46,7 +46,7 @@ Reels containers with bounded status polling and permalink capture. Media
 must have a public URL (Supabase Storage) — local `/uploads` media fails
 with a clear `media_not_public` error. Retryable failures retry up to 5
 attempts with exponential backoff; every attempt writes a `JobLog` row.
-Ads and Analytics remain honest "coming in Mx" placeholders.
+Ads remains an honest "coming in M8" placeholder.
 
 M5 (calendar + batch approval): month/week content calendar per client
 (client timezone, status filters, post chips linking to the composer),
@@ -71,6 +71,32 @@ honest no-invented-price wording), and a manual "Sync comments now"
 (manager+) that pulls recent comments from Graph. Dashboard home
 shows open-comment and open-lead counts. Comment logic is pure and
 covered by `npx tsx scripts/test-comments.ts`.
+
+M7 (analytics): per-client analytics dashboard (`/dashboard/analytics`)
+with 7/28/90-day ranges — KPI cards (followers latest, reach,
+impressions, engaged users, engagement rate, comments, leads) with
+previous-period deltas (null-safe: missing/zero previous shows "—",
+never Infinity), a server-rendered SVG daily reach/engagement trend
+(no chart dependency), top-posts table with engagement rate,
+best-posting-time heatmap (weekday × hour in the client timezone,
+ranked by average engagement), platform split, and a generated
+weekly report (Markdown snapshot stored in `reports`, copy-friendly
+for WhatsApp/email, Bangla greeting + English headings). "Sync
+insights now" (manager+) pulls Meta account-daily insights (last 28
+days) and recent post/media insights; every metric is fetched
+independently, so a metric Meta does not expose for an account is
+stored as null with a warning instead of failing the sync.
+Aggregation is pure and covered by `npx tsx scripts/test-analytics.ts`.
+
+### Analytics permissions (M7)
+
+Insights need `read_insights` (Facebook Page) and
+`instagram_manage_insights` (Instagram), now in the OAuth scope list.
+**Accounts connected before M7 must reconnect once** (Accounts page →
+Connect Meta) to grant them; until then sync reports permission
+warnings per metric and stores what it can. Meta renames/deprecates
+insight metrics over time — unavailable metrics stay null (shown as
+"—"), never invented zeros.
 
 ### Comments permissions + webhook setup (M6)
 

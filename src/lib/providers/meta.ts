@@ -32,8 +32,10 @@ const DIALOG_BASE = `https://www.facebook.com/${META_GRAPH_VERSION}/dialog/oauth
 /**
  * Permissions requested at connect time (master plan §7).
  * M6 added pages_manage_engagement + instagram_manage_comments for the
- * comments inbox — accounts connected before M6 must reconnect once to
- * grant them (reply/hide will fail with a permission error until then).
+ * comments inbox; M7 added read_insights + instagram_manage_insights
+ * for analytics — accounts connected before each milestone must
+ * reconnect once to grant the new scopes (the affected actions fail
+ * with a clear permission message until then).
  */
 export const META_SCOPES = [
   "pages_show_list",
@@ -43,6 +45,8 @@ export const META_SCOPES = [
   "instagram_basic",
   "instagram_content_publish",
   "instagram_manage_comments",
+  "read_insights",
+  "instagram_manage_insights",
 ] as const;
 
 export class MetaApiError extends Error {
@@ -195,7 +199,7 @@ export const metaProvider: SocialProvider = {
             publishReels: true,
             readEngagement: true,
             comments: true, // M6 pages_manage_engagement
-            insights: false, // M7, needs read_insights
+            insights: true, // M7 read_insights / instagram_manage_insights
           },
         });
         const ig = fbPage.instagram_business_account;
@@ -217,7 +221,7 @@ export const metaProvider: SocialProvider = {
               publishReels: true,
               readEngagement: true,
               comments: true, // M6 instagram_manage_comments
-              insights: false, // M7, needs read_insights
+              insights: true, // M7 read_insights / instagram_manage_insights
             },
           });
         }
