@@ -8,3 +8,5 @@ out/
 .DS_Store
 .vercel
 prisma/*.db
+next-env.d.ts
+*.tsbuildinfo

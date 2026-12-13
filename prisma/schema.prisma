@@ -1,0 +1,171 @@
+// SocialsHub — M1 foundation schema
+// Hierarchy: Workspace (agency/business) -> Client/Brand -> (M2+) Social accounts
+// Every tenant-owned record carries workspaceId; authorization is enforced
+// server-side in src/lib/tenant.ts on every request.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WorkspaceRole {
+  owner
+  admin
+  manager
+  editor
+  designer
+  analyst
+  client_reviewer
+  viewer
+}
+
+enum WorkspaceType {
+  agency
+  business
+  personal
+}
+
+enum ClientStatus {
+  active
+  paused
+  archived
+}
+
+// ---------- Auth.js models ----------
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  // bcrypt hash for credentials login; null for OAuth-only users (future)
+  passwordHash  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts    Account[]
+  sessions    Session[]
+  memberships WorkspaceMember[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ---------- Tenancy ----------
+
+model Workspace {
+  id        String        @id @default(cuid())
+  name      String
+  slug      String        @unique
+  type      WorkspaceType @default(agency)
+  logoUrl   String?
+  timezone  String        @default("Asia/Dhaka")
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  members WorkspaceMember[]
+  clients Client[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(viewer)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
+}
+
+model Client {
+  id          String       @id @default(cuid())
+  workspaceId String
+  name        String
+  slug        String
+  tagline     String?
+  logoUrl     String?
+  website     String?
+  whatsapp    String?
+  timezone    String       @default("Asia/Dhaka")
+  status      ClientStatus @default(active)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  brandProfile BrandProfile?
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId, status])
+  @@map("clients")
+}
+
+model BrandProfile {
+  id              String   @id @default(cuid())
+  clientId        String   @unique
+  voice           String?  @db.Text
+  audience        String?  @db.Text
+  language        String   @default("bn")
+  colors          String?
+  guidelines      String?  @db.Text
+  restrictedTerms String?  @db.Text
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@map("brand_profiles")
+}
