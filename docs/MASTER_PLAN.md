@@ -11,8 +11,11 @@ Status: Planning — nothing built yet
 One web application to manage all social media for multiple brands:
 post creation, scheduling, publishing, comments, analytics, and ads.
 
-First brands: Krishi Bazar, TurfFlow, Raifa's Mart, Rafiq Rides, Tasty Club.
-Later: ConnectHomse Ltd., Aaraf Hazz & Umrah Service, and possibly client brands (SaaS).
+Product decision (owner, via ChatGPT planning 2026-12-13): an **agency-first,
+multi-tenant SaaS** for businesses/creators AND marketing agencies/social-media
+managers, with an AI marketing agent that plans, creates, analyzes, and executes
+approved tasks. Built in phases; first used for the owner's own brands:
+Krishi Bazar, TurfFlow, Raifa's Mart, Rafiq Rides, Tasty Club.
 
 ## 2. Roles — who does what
 
@@ -33,17 +36,21 @@ One Meta integration covers posts, Reels, comments, insights, and ads.
 TikTok / YouTube / LinkedIn / X come in a later phase — each needs its own API approval.
 
 For the owner's own brands, the app works with the owner's own Meta app.
-Selling it as a public SaaS later requires Meta App Review for each permission,
-so build SaaS-ready (multi-workspace) from day one, but do not block the MVP on App Review.
+Selling it as a public SaaS requires Meta App Review for each permission,
+so build multi-tenant from day one, but do not block the MVP on App Review.
+
+Hierarchy: **Workspace (agency or business) → Client/Brand → Social accounts**.
+Every tenant-owned record carries workspaceId (and clientId where relevant);
+authorization + tenant isolation are checked on every request.
 
 ## 4. Tech stack
 
 - Next.js (App Router) + TypeScript + Tailwind CSS
 - Prisma + PostgreSQL
 - Supabase Storage (or S3-compatible) for media
-- Auth.js (NextAuth) for authentication — Clerk was explicitly skipped by the owner on 2026-12-13
-- Background worker for scheduled publishing: Inngest (chosen for MVP; BullMQ + Redis is a later option)
-- Hosting: Vercel for the web app; Inngest handles scheduled/background jobs for the MVP
+- Auth.js (NextAuth) for authentication — chosen for the MVP (own user table, no per-seat cost). Note: the owner skipped **Claude** in the AI team, not Clerk; Clerk remains a possible later swap.
+- Background worker: BullMQ + Redis (queues: social-publishing, media-processing, ai-generation, analytics-sync, token-refresh, notifications), exponential-backoff retries, dead-letter handling, idempotent jobs
+- Hosting: Vercel or Docker/VPS for the web app + a separate worker process for BullMQ; modular monolith, no microservices
 
 ## 5. Core modules
 
@@ -60,10 +67,12 @@ so build SaaS-ready (multi-workspace) from day one, but do not block the MVP on 
 
 - `User` — id, email, name
 - `Workspace` — id, name (brand), logoUrl, whatsapp, timezone (default Asia/Dhaka)
-- `WorkspaceMember` — workspaceId, userId, role (owner/editor/viewer)
-- `SocialAccount` — workspaceId, platform (facebook/instagram), externalId (Page/IG id), name, username, accessTokenEncrypted, tokenExpiresAt, status
+- `WorkspaceMember` — workspaceId, userId, role (owner/admin/manager/editor/designer/analyst/client_reviewer/viewer)
+- `Client` — workspaceId, name, logoUrl, whatsapp, timezone (a brand/client inside a workspace)
+- `BrandProfile` — clientId, voice, audience, language, colors, guidelines, restrictedTerms
+- `SocialAccount` — workspaceId, clientId, platform, externalId (Page/IG id), name, username, accessTokenEncrypted, refreshTokenEncrypted, scopes, tokenExpiresAt, status, capabilities (JSON)
 - `Media` — workspaceId, url, type (image/video), size, width, height, duration
-- `Post` — workspaceId, createdBy, status (draft/approved/scheduled/publishing/published/failed), scheduledAt (UTC), createdAt
+- `Post` — workspaceId, clientId, createdBy, status (draft/in_review/approved/scheduled/publishing/published/rejected/failed/cancelled/needs_reauthorization), scheduledAt (UTC), createdAt
 - `PostDestination` — postId, socialAccountId, caption, mediaIds, status, externalPostId, externalUrl, error, idempotencyKey (unique)
 - `Comment` — socialAccountId, externalId, postExternalId, authorName, text, repliedAt, status (new/replied/flagged/hidden)
 - `AdAccount` — workspaceId, externalId, name, currency, status
@@ -101,6 +110,8 @@ All times stored in UTC, displayed in Asia/Dhaka.
 | M6 | Comments inbox | New FB/IG comments appear; reply posts as the Page |
 | M7 | Analytics dashboard | Reach/engagement per brand for last 7/28 days |
 | M8 | Ads: boost post + campaign creation (paused) + spend report | A paused campaign exists in Ads Manager, created from the app |
+| M9 | AI marketing agent: plan/create/analyze, autonomy levels 0-4, approval gates, spend limits, emergency stop, audit log | Agent drafts a week of content; nothing publishes or spends without approval |
+| M10 | SaaS launch: plans/billing/usage limits, TikTok/YouTube/LinkedIn adapters, unified inbox | A second agency workspace is fully isolated from the first |
 
 Each milestone: Antigravity builds → pull request on GitHub → ChatGPT reviews the diff →
 Muse tests it live with real brand accounts/content → owner approves → merge → next milestone.
@@ -110,3 +121,23 @@ Muse tests it live with real brand accounts/content → owner approves → merge
 Create one Krishi Bazar post in the app, schedule it for Facebook + Instagram,
 approve it, and watch it publish on both at the scheduled time with correct
 Bangla captions — without opening Facebook or Instagram.
+
+
+## 11. Architecture rules (merged from ChatGPT PRD review, 2026-12-13)
+
+- Modular monolith with domain modules: Identity, Workspace, Client, Social
+  Integration, Content, Media, Publishing, Advertising, Analytics, AI Agent,
+  Notification, Billing, Audit.
+- Provider adapters behind interfaces: `SocialProvider` (connect, refresh,
+  publish, status, analytics, capabilities) and a separate `AdProvider`.
+  Organic publishing and paid ads are never mixed in one module.
+- A multi-platform post creates one destination job per account, so an
+  Instagram failure never blocks Facebook success (and vice versa).
+- AI agent autonomy levels: 0 recommendations, 1 drafts/reports,
+  2 schedule approved content, 3 publish approved content/predefined actions,
+  4 execute within configured limits. Launching ads, raising budgets, changing
+  targeting, deleting campaigns, or sending external messages always needs
+  explicit approval. The AI never gets direct database/API access — only
+  application services with permission checks, and every action is audit-logged.
+- Claude is NOT part of the AI team (owner decision 2026-12-13).
+  Antigravity builds, ChatGPT reviews, Muse operates/tests.

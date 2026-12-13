@@ -1,7 +1,8 @@
 # SocialsHub
 
-One platform to manage social media for multiple brands: post creation,
-scheduling, publishing, comments, analytics, and ads.
+Agency-first, AI-native social media management SaaS: post creation,
+scheduling, publishing, comments, analytics, ads, and an AI marketing
+agent that executes approved tasks. For agencies, businesses, and creators.
 
 First brands: Krishi Bazar, TurfFlow, Raifa's Mart, Rafiq Rides, Tasty Club.
 First platforms: Facebook Pages + Instagram Business (Meta).
@@ -10,9 +11,9 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 
 - Next.js (App Router) + TypeScript + Tailwind CSS
 - Prisma + PostgreSQL
-- Auth.js (NextAuth) — Clerk intentionally not used
+- Auth.js (NextAuth)
 - Supabase Storage for media
-- Inngest for scheduled publishing / background jobs
+- BullMQ + Redis for scheduled publishing / background jobs
 
 ## How this project is built
 

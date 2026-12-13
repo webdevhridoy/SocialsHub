@@ -10,8 +10,8 @@ Read the attached master plan (01-master-plan.md) fully before writing any code.
    and anything you were unsure about. Wait for approval before continuing.
 2. Stack is fixed: Next.js (App Router) + TypeScript + Tailwind CSS,
    Prisma + PostgreSQL, Supabase Storage for media.
-   Auth is Auth.js (NextAuth) — the owner explicitly skipped Clerk.
-   The job queue is Inngest for the MVP. Do not re-open these choices.
+   Auth is Auth.js (NextAuth). The job queue is BullMQ + Redis.
+   Claude is not part of this project. Do not re-open these choices.
 3. GitHub is the source of truth. Work on a branch per milestone
    (e.g. `m1-foundation`), open a pull request, and write a clear PR description:
    scope, files changed, how to test, known limitations.
@@ -36,9 +36,9 @@ Read the attached master plan (01-master-plan.md) fully before writing any code.
 M1 — Foundation:
 - Initialise the Next.js + TypeScript + Tailwind project with Prisma + PostgreSQL.
 - Authentication with Auth.js (NextAuth), email/password first, Prisma adapter.
-- Workspace (brand) CRUD: name, logo URL, WhatsApp number, timezone.
+- Workspace CRUD + Client/Brand CRUD inside a workspace (name, logo, WhatsApp, timezone, brand profile). Tenant isolation on every query.
 - Dashboard shell with sidebar and brand switcher.
-- Seed the five brands: Krishi Bazar, TurfFlow, Raifa's Mart, Rafiq Rides, Tasty Club.
+- Seed one owner workspace with five clients: Krishi Bazar, TurfFlow, Raifa's Mart, Rafiq Rides, Tasty Club.
 - `.env.example`, README, and a pull request for review.
 
 Do not start M2 (Meta connection) until M1 is reviewed and approved.
