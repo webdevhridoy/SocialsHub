@@ -1,5 +1,5 @@
 // SocialsHub — M1 foundation + M2 Meta connection + M3 composer/media
-// + M4 publishing worker schema
+// + M4 publishing worker + M5 calendar/queue times schema
 // Hierarchy: Workspace (agency/business) -> Client/Brand -> Social accounts
 // Every tenant-owned record carries workspaceId; authorization is enforced
 // server-side in src/lib/tenant.ts on every request.
@@ -158,6 +158,8 @@ model Client {
   website     String?
   whatsapp    String?
   timezone    String       @default("Asia/Dhaka")
+  // M5: daily posting queue times, "HH:mm" in the client timezone.
+  queueTimes  String[]     @default(["11:00", "19:00"])
   status      ClientStatus @default(active)
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt

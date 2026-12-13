@@ -15,7 +15,7 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 - Supabase Storage for media (M3; local `public/uploads` dev fallback)
 - BullMQ + Redis for scheduled publishing / background jobs (M4)
 
-## Status: M4 — Publishing worker
+## Status: M5 — Calendar + weekly batch approval
 
 M1 (foundation): landing page, register/login, protected dashboard shell,
 workspace + client switcher, clients CRUD with brand profiles, workspace
@@ -46,8 +46,19 @@ Reels containers with bounded status polling and permalink capture. Media
 must have a public URL (Supabase Storage) — local `/uploads` media fails
 with a clear `media_not_public` error. Retryable failures retry up to 5
 attempts with exponential backoff; every attempt writes a `JobLog` row.
-Calendar, Inbox, Ads and Analytics remain honest "coming in Mx"
-placeholders.
+Inbox, Ads and Analytics remain honest "coming in Mx" placeholders.
+
+M5 (calendar + batch approval): month/week content calendar per client
+(client timezone, status filters, post chips linking to the composer),
+per-client posting queue times (default 11:00, 19:00, editable on the
+Clients page), and a weekly batch-review panel on the calendar page —
+select draft/in-review posts and approve+schedule them in one action
+(existing future times are kept; the rest get the next queue slots in
+selection order, skipping occupied slots), reject them, or just fill
+queue slots without changing status. Dashboard home shows real counts
+(scheduled this week, in review, published, failed) and the next five
+scheduled posts. Timezone/queue math is dependency-free (Intl) and
+covered by `npx tsx scripts/test-time.ts`.
 
 ### Running the worker (M4)
 

@@ -14,6 +14,7 @@ type ClientFormValues = {
   audience: string;
   language: string;
   guidelines: string;
+  queueTimes: string;
 };
 
 function ClientFields({ values }: { values?: Partial<ClientFormValues> }) {
@@ -42,6 +43,10 @@ function ClientFields({ values }: { values?: Partial<ClientFormValues> }) {
       <div>
         <Label htmlFor="audience">Audience</Label>
         <Input id="audience" name="audience" defaultValue={values?.audience ?? ""} />
+      </div>
+      <div>
+        <Label htmlFor="queueTimes">Posting queue times (HH:mm, comma-separated)</Label>
+        <Input id="queueTimes" name="queueTimes" defaultValue={values?.queueTimes ?? "11:00, 19:00"} placeholder="11:00, 19:00" />
       </div>
       <div className="sm:col-span-2">
         <Label htmlFor="voice">Brand voice</Label>
@@ -101,7 +106,7 @@ export default async function ClientsPage({
                     </p>
                   )}
                   <p className="text-xs text-slate-400">
-                    {c.website ?? "No website"} · {c.whatsapp ?? "No WhatsApp"} · {c.status}
+                    {c.website ?? "No website"} · {c.whatsapp ?? "No WhatsApp"} · queue {c.queueTimes.join(", ")} · {c.status}
                   </p>
                 </div>
                 {canManage && (
@@ -136,6 +141,7 @@ export default async function ClientsPage({
                   audience: editingInWorkspace.brandProfile?.audience ?? "",
                   language: editingInWorkspace.brandProfile?.language ?? "bn",
                   guidelines: editingInWorkspace.brandProfile?.guidelines ?? "",
+                  queueTimes: editingInWorkspace.queueTimes.join(", "),
                 }}
               />
               <div className="flex gap-3">
