@@ -35,6 +35,8 @@ import {
   type WeeklyPlanItem,
 } from "@/lib/ai-agent";
 import { chatJson, isOpenAiConfigured } from "@/lib/openai";
+import { rateLimitAi } from "@/lib/rate-limit";
+import { checkWorkspaceLimit } from "@/lib/usage";
 
 /**
  * AI marketing agent actions (M9).
@@ -83,6 +85,26 @@ async function loadClientById(clientId: string) {
 
 async function loadClient(formData: FormData) {
   return loadClientById(String(formData.get("clientId") ?? ""));
+}
+
+/**
+ * M10 guardrails for AI generation: per-user rate limit (always) +
+ * monthly plan limit on real AI generations (template fallback is
+ * free and never counted). Returns an error message or null.
+ */
+async function aiGuardError(
+  userId: string,
+  workspaceId: string,
+): Promise<string | null> {
+  const limited = rateLimitAi(userId);
+  if (!limited.ok) {
+    return `Too many AI requests. Try again in ${limited.retryAfterSeconds}s.`;
+  }
+  if (isOpenAiConfigured()) {
+    const check = await checkWorkspaceLimit(workspaceId, "aiPerMonth");
+    if (!check.ok) return check.message;
+  }
+  return null;
 }
 
 export interface AgentSettingsView {
@@ -217,6 +239,8 @@ export async function runWeeklyPlanAction(formData: FormData) {
   if (autonomyGate("draft_content", settings.autonomyLevel) === "blocked") {
     backTo({ error: "Autonomy settings block drafting." });
   }
+  const guardError = await aiGuardError(user.id, client.workspaceId);
+  if (guardError) backTo({ error: guardError });
 
   const context = await buildContext(client, settings);
   let items: WeeklyPlanItem[] | null = null;
@@ -479,6 +503,10 @@ export async function captionAssistAction(
 ): Promise<AssistResult> {
   const { user, client } = await loadClientById(clientId);
   await requireWorkspaceMember(user.id, client.workspaceId, EDITOR_ROLES);
+  const guardError = await aiGuardError(user.id, client.workspaceId);
+  if (guardError) {
+    return { ok: false, source: "template_fallback", note: guardError, priceFlags: [] };
+  }
   const settings = await getSettings(client);
   const context = await buildContext(client, settings);
   const allowed = allowedPricesFromContext(context);
@@ -518,6 +546,10 @@ export async function replySuggestionAction(commentId: string): Promise<AssistRe
   });
   if (!comment) return { ok: false, source: "template_fallback", note: "Comment not found.", priceFlags: [] };
   await requireWorkspaceMember(user.id, comment.workspaceId, EDITOR_ROLES);
+  const guardError = await aiGuardError(user.id, comment.workspaceId);
+  if (guardError) {
+    return { ok: false, source: "template_fallback", note: guardError, priceFlags: [] };
+  }
   const client = comment.client as ClientWithBrand;
   const settings = await getSettings(client);
   const context = await buildContext(client, settings);
@@ -557,6 +589,8 @@ export async function boostSuggestionAction(formData: FormData) {
   await requireWorkspaceMember(user.id, client.workspaceId, EDITOR_ROLES);
   const settings = await getSettings(client);
   if (!settings.enabled) backTo({ error: "AI agent is disabled for this client." });
+  const limited = rateLimitAi(user.id);
+  if (!limited.ok) backTo({ error: `Too many AI requests. Try again in ${limited.retryAfterSeconds}s.` });
 
   const [top, workspace] = await Promise.all([
     prisma.postInsight.findFirst({

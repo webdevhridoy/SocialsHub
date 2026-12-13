@@ -14,6 +14,9 @@ const ITEMS = [
   { href: "/dashboard/analytics", label: "Analytics" },
   { href: "/dashboard/agent", label: "AI Agent" },
   { href: "/dashboard/accounts", label: "Accounts" },
+  { href: "/dashboard/team", label: "Team" },
+  { href: "/dashboard/billing", label: "Billing" },
+  { href: "/dashboard/audit", label: "Audit log" },
   { href: "/dashboard/settings", label: "Settings" },
 ];
 

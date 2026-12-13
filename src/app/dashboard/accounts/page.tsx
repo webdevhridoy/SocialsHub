@@ -6,6 +6,7 @@ import {
 import { isEncryptionConfigured } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { isMetaConfigured } from "@/lib/providers/meta";
+import { PROVIDER_STUBS } from "@/lib/providers/stubs";
 import { MANAGER_ROLES, getActiveContext } from "@/lib/tenant";
 import { Button, Card } from "@/components/ui/primitives";
 
@@ -21,6 +22,8 @@ const ERROR_MESSAGES: Record<string, string> = {
     "No Facebook Pages were found for that Meta account. Make sure you manage at least one Page and granted the requested permissions.",
   no_client: "Create or select a client first, then connect its accounts.",
   forbidden: "Only workspace owners, admins and managers can connect accounts.",
+  plan_limit_accounts:
+    "Plan limit reached for connected accounts. Upgrade the plan on the Billing page, then reconnect — no new accounts were added.",
   connect_failed:
     "Connecting to Meta failed. Check the app credentials and redirect URI, then try again.",
 };
@@ -59,6 +62,7 @@ export default async function AccountsPage({
 }: {
   searchParams: Promise<{
     success?: string;
+    skipped?: string;
     error?: string;
     disconnected?: string;
     msg?: string;
@@ -118,6 +122,13 @@ export default async function AccountsPage({
       {params.success ? (
         <p className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
           Connected {params.success} account{params.success === "1" ? "" : "s"} from Meta. 🎉
+        </p>
+      ) : null}
+      {params.skipped ? (
+        <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
+          {params.skipped} new account{params.skipped === "1" ? " was" : "s were"} not
+          added — your plan&apos;s connected-accounts limit is full. Upgrade on the
+          Billing page, then reconnect to add the rest.
         </p>
       ) : null}
       {params.disconnected ? (
@@ -312,6 +323,36 @@ export default async function AccountsPage({
             ))}
           </ul>
         )}
+      </Card>
+
+      <Card>
+        <h2 className="text-base font-semibold text-slate-900">More platforms — coming soon</h2>
+        <p className="mt-1 text-sm text-slate-600">
+          Each platform needs its own developer app approval. These are honest
+          placeholders — there is no connect button until the real adapter ships.
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          {PROVIDER_STUBS.map((stub) => (
+            <div key={stub.id} className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
+              <p className="text-sm font-bold text-slate-900">
+                {stub.name}{" "}
+                <span className="ml-1 rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                  Coming soon
+                </span>
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">{stub.tagline}</p>
+              <p className="mt-2 text-xs leading-relaxed text-slate-500">{stub.blocker}</p>
+              <a
+                href={stub.docsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-xs font-medium text-brand-600 underline"
+              >
+                Developer docs
+              </a>
+            </div>
+          ))}
+        </div>
       </Card>
     </div>
   );
