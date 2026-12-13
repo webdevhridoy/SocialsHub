@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { parseQueueTimes } from "@/lib/time";
 import {
   CLIENT_COOKIE,
   MANAGER_ROLES,
@@ -54,7 +55,17 @@ const clientSchema = z.object({
   audience: z.string().trim().max(2000).optional(),
   language: z.string().trim().max(10).optional(),
   guidelines: z.string().trim().max(4000).optional(),
+  queueTimes: z.string().trim().max(100).optional(),
 });
+
+function parseQueueTimesOrNull(v?: string): string[] | null {
+  if (!v) return null;
+  try {
+    return parseQueueTimes(v);
+  } catch {
+    return null;
+  }
+}
 
 function emptyToNull(v?: string) {
   return v && v.length > 0 ? v : null;
@@ -68,6 +79,10 @@ export async function createClient(formData: FormData) {
   }
   const data = parsed.data;
   await requireWorkspaceMember(user.id, data.workspaceId, MANAGER_ROLES);
+  const queueTimes = parseQueueTimesOrNull(data.queueTimes);
+  if (data.queueTimes && !queueTimes) {
+    redirect(`/dashboard/clients?error=${encodeURIComponent("Invalid queue times. Use 24-hour HH:mm, e.g. 11:00, 19:00.")}`);
+  }
 
   const baseSlug = slugify(data.name);
   let slug = baseSlug;
@@ -89,6 +104,7 @@ export async function createClient(formData: FormData) {
       tagline: emptyToNull(data.tagline),
       website: emptyToNull(data.website),
       whatsapp: emptyToNull(data.whatsapp),
+      ...(queueTimes ? { queueTimes } : {}),
       brandProfile: {
         create: {
           voice: emptyToNull(data.voice),
@@ -123,6 +139,12 @@ export async function updateClient(formData: FormData) {
     );
   }
   const data = parsed.data;
+  const queueTimes = parseQueueTimesOrNull(data.queueTimes);
+  if (data.queueTimes && !queueTimes) {
+    redirect(
+      `/dashboard/clients?edit=${clientId}&error=${encodeURIComponent("Invalid queue times. Use 24-hour HH:mm, e.g. 11:00, 19:00.")}`,
+    );
+  }
 
   await prisma.client.update({
     where: { id: clientId },
@@ -131,6 +153,7 @@ export async function updateClient(formData: FormData) {
       tagline: emptyToNull(data.tagline),
       website: emptyToNull(data.website),
       whatsapp: emptyToNull(data.whatsapp),
+      ...(queueTimes ? { queueTimes } : {}),
       brandProfile: {
         upsert: {
           create: {
