@@ -85,6 +85,46 @@ const CLIENTS = [
   },
 ];
 
+const SAVED_REPLIES: Record<
+  string,
+  { title: string; body: string; category: string }[]
+> = {
+  turfflow: [
+    {
+      title: "Price / demo",
+      category: "price",
+      body: "আসসালামু আলাইকুম! দামটা নির্ভর করে আপনার টার্ফের প্রয়োজন ও ফিচারের ওপর। ফ্রি ডেমো দেখতে WhatsApp করুন: +880 1647-221566 — আমরা শীঘ্রই আপনাকে ইনবক্সে মেসেজ পাঠাচ্ছি, অনুগ্রহ করে ইনবক্স চেক করুন।",
+    },
+    {
+      title: "Slot booking clarification",
+      category: "info",
+      body: "আসসালামু আলাইকুম! TurfFlow টার্ফ মালিকদের জন্য নিজের ব্র্যান্ডে বুকিং ওয়েবসাইট তৈরি করে — এখানে সরাসরি স্লট বুকিং হয় না। আপনার পছন্দের টার্ফের পেজ/নম্বরে যোগাযোগ করুন। ধন্যবাদ!",
+    },
+    {
+      title: "Thank you",
+      category: "general",
+      body: "ধন্যবাদ আপনার আগ্রহের জন্য! আরো জানতে turfflow.si দেখুন অথবা WhatsApp করুন: +880 1647-221566",
+    },
+  ],
+  "krishi-bazar": [
+    {
+      title: "Price / order",
+      category: "price",
+      body: "আসসালামু আলাইকুম! দাম ও অর্ডারের জন্য অনুগ্রহ করে ইনবক্স করুন অথবা WhatsApp করুন: +880 1647-221566। বিস্তারিত দেখুন krishibazar.si — আমরা শীঘ্রই আপনাকে ইনবক্সে মেসেজ পাঠাচ্ছি, অনুগ্রহ করে ইনবক্স চেক করুন।",
+    },
+    {
+      title: "Delivery question",
+      category: "order",
+      body: "আসসালামু আলাইকুম! আপনার জেলা ও ঠিকানা ইনবক্সে পাঠান, ডেলিভারির বিস্তারিত জানিয়ে দিচ্ছি। WhatsApp: +880 1647-221566",
+    },
+    {
+      title: "Thank you",
+      category: "general",
+      body: "ধন্যবাদ! কৃষকের পাশে, প্রতিদিন — Krishi Bazar। আরো পণ্য দেখুন krishibazar.si",
+    },
+  ],
+};
+
 async function main() {
   const passwordHash = await bcrypt.hash(OWNER_PASSWORD, 12);
 
@@ -124,6 +164,21 @@ async function main() {
       update: { ...c.brand },
       create: { clientId: client.id, ...c.brand },
     });
+
+    // M6 saved replies for the two brands with live comment traffic.
+    // Honest wording only — no invented prices; price/demo/order go to
+    // WhatsApp/inbox where a human confirms the details.
+    const savedReplies = SAVED_REPLIES[c.slug] ?? [];
+    for (const reply of savedReplies) {
+      const existing = await prisma.savedReply.findFirst({
+        where: { clientId: client.id, title: reply.title },
+      });
+      if (!existing) {
+        await prisma.savedReply.create({
+          data: { workspaceId: workspace.id, clientId: client.id, ...reply },
+        });
+      }
+    }
   }
 
   console.log(`Seeded workspace "${workspace.name}" with ${CLIENTS.length} clients.`);

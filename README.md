@@ -15,7 +15,7 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 - Supabase Storage for media (M3; local `public/uploads` dev fallback)
 - BullMQ + Redis for scheduled publishing / background jobs (M4)
 
-## Status: M5 — Calendar + weekly batch approval
+## Status: M6 — Comments inbox
 
 M1 (foundation): landing page, register/login, protected dashboard shell,
 workspace + client switcher, clients CRUD with brand profiles, workspace
@@ -46,7 +46,7 @@ Reels containers with bounded status polling and permalink capture. Media
 must have a public URL (Supabase Storage) — local `/uploads` media fails
 with a clear `media_not_public` error. Retryable failures retry up to 5
 attempts with exponential backoff; every attempt writes a `JobLog` row.
-Inbox, Ads and Analytics remain honest "coming in Mx" placeholders.
+Ads and Analytics remain honest "coming in Mx" placeholders.
 
 M5 (calendar + batch approval): month/week content calendar per client
 (client timezone, status filters, post chips linking to the composer),
@@ -59,6 +59,43 @@ queue slots without changing status. Dashboard home shows real counts
 (scheduled this week, in review, published, failed) and the next five
 scheduled posts. Timezone/queue math is dependency-free (Intl) and
 covered by `npx tsx scripts/test-time.ts`.
+
+M6 (comments inbox): Facebook + Instagram comments for the active
+client in one inbox (`/dashboard/inbox`) — platform/status/lead
+filters, lead auto-detection (Bangla/English/Banglish price, demo,
+order, inbox keywords), thread view with our replies, reply as the
+Page/IG account (editor+), hide spam (manager+), resolve/reopen,
+lead flag, assignment to workspace members, per-client saved replies
+(CRUD on the inbox page; TurfFlow/Krishi Bazar templates seeded with
+honest no-invented-price wording), and a manual "Sync comments now"
+(manager+) that pulls recent comments from Graph. Dashboard home
+shows open-comment and open-lead counts. Comment logic is pure and
+covered by `npx tsx scripts/test-comments.ts`.
+
+### Comments permissions + webhook setup (M6)
+
+Reply/hide needs `pages_manage_engagement` (Facebook) and
+`instagram_manage_comments` (Instagram), now in the OAuth scope list.
+**Accounts connected before M6 must reconnect once** (Accounts page →
+Connect Meta) to grant them; until then reply/hide fail with a clear
+permission message and local status is left unchanged.
+
+For real-time comments, configure Meta webhooks:
+
+1. In `.env` set `META_WEBHOOK_VERIFY_TOKEN` to any secret string you
+   choose (and keep `META_APP_SECRET` set — deliveries are verified
+   with its HMAC-SHA256 signature).
+2. Meta app dashboard → Webhooks: callback URL
+   `https://<your-domain>/api/webhooks/meta`, verify token = the same
+   value. Subscribe the **Page** object field `feed` and the
+   **Instagram** object field `comments`.
+3. Subscribe each Page to the app (Graph API
+   `POST /{page-id}/subscribed_apps` with the Page token, field
+   `feed`); Instagram accounts receive comment webhooks once the app
+   subscription exists and the account is connected.
+4. Deliveries are signature-verified, stored raw in `webhook_events`,
+   and comment changes are upserted best-effort (matched by Page/IG
+   id). Manual sync remains available as a fallback/reconciliation.
 
 ### Running the worker (M4)
 
