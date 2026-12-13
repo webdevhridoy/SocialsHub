@@ -1,31 +1,92 @@
-# SocialsHub — Deployment Guide (M10)
+# SocialsHub — Deployment Guide (M10 + Neon/Vercel adaptation)
 
-SocialsHub is a modular monolith with **two processes**:
+**Primary path (owner's choice): Neon (Postgres) + Vercel (web app,
+Blob media storage, cron publishing).** No always-on worker and no
+Redis are required on this path: scheduled posts publish through the
+secured `/api/cron/publish` endpoint, and media uploads go to Vercel
+Blob (local disk does not persist on Vercel). The BullMQ worker
+remains an optional upgrade for minute-accurate publishing with
+backoff retries (Option A2 / B / C below).
 
-1. **Web app** — Next.js (`npm run build && npm run start`)
-2. **Worker** — BullMQ publishing worker (`npm run worker`), needs Redis
+> **First live test needs the owner:** a Neon database, a Vercel
+> project and a Meta app are account-bound; Muse cannot create them.
+> Budget ~10 minutes with click-by-click guidance, then run the
+> acceptance test at the bottom.
 
-Plus **PostgreSQL** (required) and **Supabase Storage** (media; without it
-uploads fall back to local disk — dev only).
-
-> **First live test needs the owner:** a Postgres database and a Meta app
-> are account-bound; Muse cannot create them. Budget ~10 minutes with
-> click-by-click guidance, then run the acceptance test at the bottom.
-
-## Option A — Vercel (web) + Railway/Render (worker) + managed data
-
-Good default: no server to maintain.
+## Option A — Neon + Vercel (primary, no worker)
 
 | Piece | Service | Notes |
 |---|---|---|
 | Web app | Vercel | Import the GitHub repo; framework preset Next.js. Set all env vars below. |
-| Worker | Railway / Render / Fly | Same repo, start command `npm run worker`. Must stay always-on (not serverless). |
-| Postgres | Supabase or Neon | Copy the pooled `DATABASE_URL`. Supabase also gives Storage. |
-| Redis | Upstash | Copy `REDIS_URL` (rediss://…). BullMQ needs a persistent connection — Upstash works. |
-| Media | Supabase Storage | Public bucket (default name `media`); set `SUPABASE_URL` + service-role key. |
+| Postgres | Neon | `DATABASE_URL` = **pooled** string (host contains `-pooler`, `?sslmode=require&pgbouncer=true`). `DIRECT_URL` = non-pooled string, migrations only. |
+| Media | Vercel Blob | Vercel project → Storage → Create Blob store → Connect. Sets `BLOB_READ_WRITE_TOKEN` automatically. Uploads are public URLs Meta can fetch. |
+| Publishing | Cron endpoint | `GET/POST /api/cron/publish`, secured by `CRON_SECRET`. See "Cron publishing" below. Leave `REDIS_URL` empty. |
+| Redis / worker | — | Not needed on this path. Optional upgrade: Option A2. |
 
-Caveats: in-memory rate limits are per-instance (fine at small scale; move
-to Redis before multi-instance web). Webhooks need the public Vercel domain.
+Steps:
+
+1. **Neon**: create a project/database. Copy both connection strings:
+   pooled (runtime `DATABASE_URL`) and direct (`DIRECT_URL`).
+2. **Migrate + seed** from your machine (migrations must not run
+   through the pooler):
+   ```bash
+   DATABASE_URL="<DIRECT_URL>" npx prisma migrate deploy
+   DATABASE_URL="<DIRECT_URL>" SEED_OWNER_PASSWORD="<strong password>" npm run db:seed
+   ```
+   `schema.prisma` intentionally has no `directUrl`: referencing an
+   env var that local/Docker setups don't set would break them, so
+   the direct string is supplied only for these commands.
+3. **Vercel**: import the repo, add every env var from the checklist
+   (Production), connect a Blob store (sets `BLOB_READ_WRITE_TOKEN`),
+   set a generated `CRON_SECRET` (`openssl rand -hex 32`), deploy.
+4. **Meta app**: set `META_REDIRECT_URI=https://<domain>/api/meta/callback`
+   and register the same URI in Facebook Login settings.
+5. **Cron**: set up the external 5-minute scheduler below (Hobby) or
+   tighten the `vercel.json` schedule (Pro).
+6. Run the acceptance test at the bottom.
+
+### Cron publishing on Vercel
+
+Each tick publishes due destinations inline (bounded batch of 20,
+oldest first) through the same exactly-once core as the worker.
+Retryable Meta failures return the destination to `scheduled`; the
+next tick is the retry, until max attempts marks it `failed`.
+Comments/insights sync stay manual buttons — cron is publish-only.
+
+- **Auth**: `CRON_SECRET` must be set or the endpoint returns 503.
+  Callers send `Authorization: Bearer <CRON_SECRET>` (Vercel Cron
+  does this automatically) or `x-cron-secret: <CRON_SECRET>`.
+- **Hobby plan**: Vercel Cron runs at most daily, so `vercel.json`
+  ships a daily fallback (`0 0 * * *`). For real scheduling, add a
+  free external cron (e.g. cron-job.org): every 5 minutes,
+  `GET https://<domain>/api/cron/publish` with header
+  `Authorization: Bearer <CRON_SECRET>`. Posts then publish within
+  ~5 minutes of their scheduled time.
+- **Pro plan**: change the `vercel.json` schedule to `*/5 * * * *`
+  and skip the external scheduler.
+- A tick returns a JSON summary (`due/published/retrying/failed/…`)
+  and writes a `cron_publish` JobLog row for the audit page.
+
+Caveats: in-memory rate limits are per-instance (fine at small
+scale; move to Redis before multi-instance web). Uploads pass
+through a server action, so Vercel's ~4.5 MB request-body limit
+applies even though app limits allow larger files — direct client
+uploads to Blob are a future improvement. Webhooks need the public
+Vercel domain.
+
+## Option A2 — Vercel (web) + always-on worker + managed data
+
+Upgrade when 5-minute cron granularity or BullMQ backoff retries
+matter: same as Option A, plus a worker host and Redis. Scheduling
+then enqueues delayed jobs and the worker's 60s sweep recovers
+missed posts; the cron endpoint can stay as a harmless backstop
+(exactly-once claim makes double-driving safe).
+
+| Piece | Service | Notes |
+|---|---|---|
+| Worker | Railway / Render / Fly | Same repo, start command `npm run worker`. Must stay always-on (not serverless). |
+| Redis | Upstash | Copy `REDIS_URL` (rediss://…) into web + worker env. BullMQ needs a persistent connection — Upstash works. |
+| Media | Vercel Blob or Supabase Storage | Blob as in Option A, or Supabase public bucket (`SUPABASE_URL` + service-role key). Blob wins if both are set. |
 
 ## Option B — Single VPS with Docker Compose
 
@@ -53,15 +114,18 @@ installed or managed. Same env checklist.
 
 | Variable | Required | What / where to get it |
 |---|---|---|
-| `DATABASE_URL` | ✅ | Postgres connection string (Supabase/Neon/local). |
+| `DATABASE_URL` | ✅ | Postgres connection string. Neon+Vercel: the **pooled** string (`-pooler` host, `?sslmode=require&pgbouncer=true`). |
+| `DIRECT_URL` | migrations | Neon **non-pooled** string. Used only as `DATABASE_URL="$DIRECT_URL" npx prisma migrate deploy`; the app never reads it. |
 | `AUTH_SECRET` | ✅ | `openssl rand -base64 32` |
 | `AUTH_URL` | ✅ prod | Public origin, e.g. `https://app.socialshub.example` (no trailing slash). Used for invite/checkout links. |
 | `TOKEN_ENCRYPTION_KEY` | ✅ | `openssl rand -base64 32` (32-byte base64). **Losing/rotating it orphans stored Meta tokens** — back it up in a password manager. |
 | `META_APP_ID` / `META_APP_SECRET` | ✅ for Meta | developers.facebook.com → your app → Settings → Basic. |
 | `META_REDIRECT_URI` | ✅ for Meta | `https://<domain>/api/meta/callback` — must match Facebook Login settings exactly. |
 | `META_WEBHOOK_VERIFY_TOKEN` | for webhooks | Any secret string you choose; same value in Meta webhook config. |
-| `REDIS_URL` | ✅ worker | `redis://…` or `rediss://…` (Upstash). Without it, scheduling still records posts and the worker sweep publishes once Redis is back. |
-| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_STORAGE_BUCKET` | media | Supabase project settings + a **public** bucket. Media URLs must be public for Meta to fetch. |
+| `CRON_SECRET` | ✅ Vercel | Shared secret for `/api/cron/publish` (`openssl rand -hex 32`). Unset = endpoint disabled (503). |
+| `BLOB_READ_WRITE_TOKEN` | ✅ Vercel media | Set automatically when a Vercel Blob store is connected to the project. |
+| `REDIS_URL` | worker only | `redis://…` or `rediss://…` (Upstash). **Leave empty on Vercel** — cron publishes instead; scheduling still records posts either way. |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_STORAGE_BUCKET` | media alt | Alternative to Blob: Supabase project settings + a **public** bucket. Ignored when `BLOB_READ_WRITE_TOKEN` is set. Media URLs must be public for Meta to fetch. |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | optional | AI agent. Without a key it uses labeled template drafts. Default model `gpt-4o-mini`. |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `STRIPE_PRICE_STARTER` / `STRIPE_PRICE_AGENCY` | optional | Billing scaffold. Without them no charge is possible; owner activates plans manually. |
 | `SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` | seed only | Override the dev owner login before seeding production. |
@@ -76,6 +140,10 @@ npx prisma migrate deploy   # applies prisma/migrations/* (production-safe)
 npm run db:seed             # owner + Rafiq Agency (agency plan) + 5 brands
 ```
 
+On Neon, run both against the **direct** (non-pooled) string:
+`DATABASE_URL="<DIRECT_URL>" npx prisma migrate deploy` (same for seed).
+The deployed app itself always uses the pooled `DATABASE_URL`.
+
 The seed is idempotent for workspace/clients/saved replies. **Change the
 seeded owner password immediately** (or seed with `SEED_OWNER_PASSWORD`).
 
@@ -88,6 +156,7 @@ seeded owner password immediately** (or seed with `SEED_OWNER_PASSWORD`).
 | Webhook | URL | Setup |
 |---|---|---|
 | Meta comments | `https://<domain>/api/webhooks/meta` | Verify token = `META_WEBHOOK_VERIFY_TOKEN`; subscribe Page `feed` + Instagram `comments`; subscribe each Page via `POST /{page-id}/subscribed_apps`. |
+| Cron publish | `https://<domain>/api/cron/publish` | Header `Authorization: Bearer <CRON_SECRET>` (or `x-cron-secret`). Hobby: external scheduler every 5 min; `vercel.json` daily fallback. Pro: `*/5 * * * *` in `vercel.json`. |
 | Stripe billing | `https://<domain>/api/webhooks/stripe` | Events: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`. Signing secret → `STRIPE_WEBHOOK_SECRET`. |
 
 Health check for uptime monitors: `GET /api/health` → 200 when the DB answers.
@@ -110,4 +179,5 @@ Health check for uptime monitors: `GET /api/health` → 200 when the DB answers.
    FB + IG captions.
 3. Calendar: batch-approve + schedule it a few minutes out.
 4. Watch it publish on both platforms exactly once, with correct Bangla
-   captions, without opening Facebook/Instagram. Check the Audit log.
+   captions, without opening Facebook/Instagram (within one cron tick
+   on Vercel). Check the Audit log (`cron_publish` + per-post rows).

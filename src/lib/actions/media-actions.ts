@@ -71,13 +71,13 @@ export async function deleteMedia(formData: FormData) {
       id: mediaId,
       workspace: { members: { some: { userId: user.id } } },
     },
-    select: { id: true, workspaceId: true, storageKey: true },
+    select: { id: true, workspaceId: true, storageKey: true, url: true },
   });
   if (!media) throw new Error("Media not found in your workspaces.");
   await requireWorkspaceMember(user.id, media.workspaceId, EDITOR_ROLES);
 
   await prisma.media.delete({ where: { id: media.id } });
-  await deleteStoredFile(media.storageKey);
+  await deleteStoredFile(media.storageKey, media.url);
 
   revalidatePath("/dashboard/media");
   revalidatePath("/dashboard/composer");

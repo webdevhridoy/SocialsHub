@@ -129,9 +129,10 @@ Meta App Review docs. Pure logic is covered by
 
 ### Launch checklist (M10)
 
-- [ ] Live setup with owner: Postgres (Supabase/Neon) + Meta app +
-      Redis + hosting/worker — see `docs/DEPLOYMENT.md` (env checklist,
-      webhook URLs, acceptance test).
+- [ ] Live setup with owner: Neon + Vercel (Blob media, cron
+      publishing — no worker/Redis needed) + Meta app — see
+      `docs/DEPLOYMENT.md` (env checklist, webhook URLs, acceptance
+      test).
 - [ ] Replace placeholder contact email (`src/components/legal-page.tsx`)
       and confirm privacy/terms/data-deletion pages on the real domain.
 - [ ] Make the GitHub repo private before real client data.
@@ -250,12 +251,22 @@ down at schedule time, scheduling still succeeds and the worker's sweep
 publishes due posts once Redis/worker are back. Publishing semantics are
 covered without DB/Redis/Meta by `npx tsx scripts/test-publishing.ts`.
 
+On Neon+Vercel there is no worker: leave `REDIS_URL` empty and set
+`CRON_SECRET`; the secured `/api/cron/publish` endpoint publishes due
+posts inline through the same exactly-once core (daily Vercel Cron
+fallback in `vercel.json`; every-5-minutes via an external scheduler
+on Hobby — see `docs/DEPLOYMENT.md`). Covered by
+`npx tsx scripts/test-deploy-adapt.ts`.
+
 ### Media storage setup (M3)
 
-Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and optionally
+On Vercel, connect a Blob store to the project (sets
+`BLOB_READ_WRITE_TOKEN`); uploads go to Vercel Blob via REST. Alternative:
+set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and optionally
 `SUPABASE_STORAGE_BUCKET` (default `media`) in `.env`, and create a public
-bucket with that name in Supabase Storage. Without them, uploads fall back
-to local `public/uploads/` — dev only, lost on redeploy.
+bucket with that name in Supabase Storage (Blob wins if both are set).
+Without either, uploads fall back to local `public/uploads/` — dev only,
+lost on redeploy (and never persisted on Vercel).
 
 ### Meta app setup (one-time, required for M2)
 
