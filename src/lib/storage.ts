@@ -3,14 +3,30 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import {
+  isBlobStorageConfigured as blobConfigured,
+  isSupabaseStorageConfigured as supabaseConfigured,
+  parseBlobUploadResponse,
+  selectStorageBackend,
+  storageBackendForUrl,
+  type StorageBackend,
+} from "./deploy";
 
 /**
- * Media storage (M3).
+ * Media storage (M3, Vercel Blob added for the Neon+Vercel deployment).
  *
- * Production: Supabase Storage via REST (service-role key, server only).
+ * Production backends, in priority order (see deploy.ts):
+ * 1. Vercel Blob via REST (BLOB_READ_WRITE_TOKEN, server only) — the
+ *    Neon+Vercel path; local disk does not persist on Vercel.
+ * 2. Supabase Storage via REST (service-role key, server only).
  * Dev fallback: writes to public/uploads/<workspaceId>/ and serves from
  * /uploads/... — clearly dev-only; files there are not backed up and are
  * lost on redeploy. The Media page shows a warning when the fallback is on.
+ *
+ * Note: uploads pass through a server action, so on Vercel they are
+ * subject to the platform request-body limit (~4.5 MB) even though the
+ * app-level limits below are higher. Direct client uploads are a
+ * future improvement.
  */
 
 export const IMAGE_MIME_TYPES = [
@@ -38,7 +54,16 @@ export function mediaKindForMime(mimeType: string): MediaKind | null {
 }
 
 export function isSupabaseStorageConfigured(): boolean {
-  return Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+  return supabaseConfigured();
+}
+
+export function isBlobStorageConfigured(): boolean {
+  return blobConfigured();
+}
+
+/** Backend new uploads will use right now. */
+export function getStorageBackend(): StorageBackend {
+  return selectStorageBackend();
 }
 
 function bucket(): string {
@@ -60,7 +85,7 @@ export interface StoredFile {
   storageKey: string;
   checksum: string;
   sizeBytes: number;
-  backend: "supabase" | "local-dev";
+  backend: StorageBackend;
 }
 
 /**
@@ -96,6 +121,42 @@ export async function storeUpload(params: {
   const objectName = `${randomUUID()}.${ext}`;
   const storageKey = `${workspaceId}/${clientId}/${objectName}`;
 
+  if (getStorageBackend() === "vercel-blob") {
+    // Vercel Blob REST upload (no SDK dependency). The pathname is
+    // already unique (UUID), so no random suffix is added and the
+    // stored storageKey stays the blob pathname.
+    const res = await fetch(
+      `https://blob.vercel-storage.com/${storageKey}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN}`,
+          "x-api-version": "7",
+          "Content-Type": file.type,
+          "x-content-type": file.type,
+          "x-add-random-suffix": "0",
+        },
+        body: buffer,
+      },
+    );
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      throw new Error(
+        `Vercel Blob upload failed (${res.status}). ${detail.slice(0, 200)}`,
+      );
+    }
+    const { url } = parseBlobUploadResponse(
+      await res.json().catch(() => null),
+    );
+    return {
+      url,
+      storageKey,
+      checksum,
+      sizeBytes: buffer.byteLength,
+      backend: "vercel-blob",
+    };
+  }
+
   if (isSupabaseStorageConfigured()) {
     const base = process.env.SUPABASE_URL!.replace(/\/+$/, "");
     const res = await fetch(
@@ -127,8 +188,8 @@ export async function storeUpload(params: {
 
   // Dev-only local fallback.
   console.warn(
-    "[storage] SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set — writing " +
-      "upload to public/uploads (dev only, not for production).",
+    "[storage] No BLOB_READ_WRITE_TOKEN or Supabase Storage configured — " +
+      "writing upload to public/uploads (dev only, not for production).",
   );
   const dir = path.join(process.cwd(), "public", "uploads", workspaceId, clientId);
   await mkdir(dir, { recursive: true });
@@ -142,10 +203,34 @@ export async function storeUpload(params: {
   };
 }
 
-/** Best-effort delete; never throws (row deletion proceeds regardless). */
-export async function deleteStoredFile(storageKey: string): Promise<void> {
+/**
+ * Best-effort delete; never throws (row deletion proceeds regardless).
+ * `url` (when known) decides the backend, so media uploaded before a
+ * backend switch still deletes from the right place. Blob deletes
+ * need the public URL — the pathname alone does not identify the
+ * store host.
+ */
+export async function deleteStoredFile(
+  storageKey: string,
+  url?: string | null,
+): Promise<void> {
   try {
-    if (isSupabaseStorageConfigured()) {
+    const backend = storageBackendForUrl(url);
+    if (backend === "vercel-blob") {
+      if (!url || !isBlobStorageConfigured()) return;
+      await fetch("https://blob.vercel-storage.com/delete", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN}`,
+          "x-api-version": "7",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ urls: [url] }),
+      });
+      return;
+    }
+    if (backend === "supabase") {
+      if (!isSupabaseStorageConfigured()) return;
       const base = process.env.SUPABASE_URL!.replace(/\/+$/, "");
       await fetch(`${base}/storage/v1/object/${bucket()}/${storageKey}`, {
         method: "DELETE",

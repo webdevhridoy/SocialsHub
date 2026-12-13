@@ -1,6 +1,6 @@
 import { deleteMedia, uploadMedia } from "@/lib/actions/media-actions";
 import { prisma } from "@/lib/db";
-import { isSupabaseStorageConfigured } from "@/lib/storage";
+import { getStorageBackend } from "@/lib/storage";
 import { EDITOR_ROLES, getActiveContext } from "@/lib/tenant";
 import { Button, Card, Input, Label } from "@/components/ui/primitives";
 
@@ -28,7 +28,7 @@ export default async function MediaPage({
   const params = await searchParams;
   const { membership, workspace, client } = await getActiveContext();
   const canEdit = membership ? EDITOR_ROLES.includes(membership.role) : false;
-  const supabaseConfigured = isSupabaseStorageConfigured();
+  const storageBackend = getStorageBackend();
   const timezone = client?.timezone ?? workspace?.timezone ?? "Asia/Dhaka";
 
   const media =
@@ -66,16 +66,19 @@ export default async function MediaPage({
         </p>
       ) : null}
 
-      {!supabaseConfigured ? (
+      {storageBackend === "local-dev" ? (
         <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
-          ⚠️ Supabase Storage is not configured — uploads are saved to local{" "}
+          ⚠️ No production storage is configured — uploads are saved to local{" "}
           <code className="rounded bg-amber-100 px-1 text-xs">public/uploads</code>{" "}
-          (dev only, lost on redeploy). Set{" "}
+          (dev only, lost on redeploy). Connect a Vercel Blob store
+          (<code className="rounded bg-amber-100 px-1 text-xs">
+            BLOB_READ_WRITE_TOKEN
+          </code>) or set{" "}
           <code className="rounded bg-amber-100 px-1 text-xs">SUPABASE_URL</code> and{" "}
           <code className="rounded bg-amber-100 px-1 text-xs">
             SUPABASE_SERVICE_ROLE_KEY
           </code>{" "}
-          in .env for production storage.
+          for production storage.
         </p>
       ) : null}
 
