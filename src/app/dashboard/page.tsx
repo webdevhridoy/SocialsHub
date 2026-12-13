@@ -11,7 +11,7 @@ import { Card } from "@/components/ui/primitives";
 
 export const dynamic = "force-dynamic";
 
-/** Dashboard home (M5): real counts + next scheduled posts for the active client. */
+/** Dashboard home (M5+M6): real counts + next scheduled posts for the active client. */
 export default async function DashboardPage() {
   const { user, workspace, client, membership } = await getActiveContext();
 
@@ -47,6 +47,8 @@ export default async function DashboardPage() {
     publishedTotal,
     failed,
     nextScheduled,
+    openComments,
+    openLeads,
   ] = clientWhere
     ? await Promise.all([
         prisma.socialAccount.count({
@@ -76,14 +78,22 @@ export default async function DashboardPage() {
           orderBy: { scheduledAt: "asc" },
           take: 5,
         }),
+        prisma.comment.count({
+          where: { ...clientWhere, status: "open" },
+        }),
+        prisma.comment.count({
+          where: { ...clientWhere, status: "open", isLead: true },
+        }),
       ])
-    : [0, 0, 0, 0, 0, []];
+    : [0, 0, 0, 0, 0, [], 0, 0];
 
   const stats = [
     { label: "Scheduled this week", value: scheduledThisWeek, href: "/dashboard/calendar" },
     { label: "In review", value: inReview, href: "/dashboard/calendar" },
     { label: "Published total", value: publishedTotal, href: "/dashboard/calendar?status=published" },
     { label: "Failed", value: failed, href: "/dashboard/calendar?status=failed" },
+    { label: "Open comments", value: openComments, href: "/dashboard/inbox?status=open" },
+    { label: "Open leads", value: openLeads, href: "/dashboard/inbox?status=open&lead=1" },
     { label: "Connected accounts", value: connectedAccounts, href: "/dashboard/accounts" },
     { label: "Clients / brands", value: workspace.clients.length, href: "/dashboard/clients" },
   ];

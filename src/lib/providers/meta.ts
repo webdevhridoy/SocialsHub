@@ -29,13 +29,20 @@ export const META_GRAPH_VERSION = "v21.0";
 const GRAPH_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
 const DIALOG_BASE = `https://www.facebook.com/${META_GRAPH_VERSION}/dialog/oauth`;
 
-/** Permissions requested in M2 (master plan §7). */
+/**
+ * Permissions requested at connect time (master plan §7).
+ * M6 added pages_manage_engagement + instagram_manage_comments for the
+ * comments inbox — accounts connected before M6 must reconnect once to
+ * grant them (reply/hide will fail with a permission error until then).
+ */
 export const META_SCOPES = [
   "pages_show_list",
   "pages_read_engagement",
   "pages_manage_posts",
+  "pages_manage_engagement",
   "instagram_basic",
   "instagram_content_publish",
+  "instagram_manage_comments",
 ] as const;
 
 export class MetaApiError extends Error {
@@ -187,7 +194,7 @@ export const metaProvider: SocialProvider = {
             publishPosts: true,
             publishReels: true,
             readEngagement: true,
-            comments: false, // M6, needs pages_manage_engagement
+            comments: true, // M6 pages_manage_engagement
             insights: false, // M7, needs read_insights
           },
         });
@@ -209,7 +216,7 @@ export const metaProvider: SocialProvider = {
               publishPosts: true,
               publishReels: true,
               readEngagement: true,
-              comments: false, // M6, needs instagram_manage_comments
+              comments: true, // M6 instagram_manage_comments
               insights: false, // M7, needs read_insights
             },
           });

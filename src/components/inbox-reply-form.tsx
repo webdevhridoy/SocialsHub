@@ -1,0 +1,84 @@
+"use client";
+
+import { useState } from "react";
+import { replyCommentAction } from "@/lib/actions/inbox-actions";
+import { Button, Textarea } from "@/components/ui/primitives";
+
+export interface SavedReplyOption {
+  id: string;
+  title: string;
+  body: string;
+  category: string | null;
+}
+
+/**
+ * Reply form for the selected inbox comment (M6), with one-click
+ * saved-reply insertion. Sending posts as the Page/IG account via the
+ * server action — nothing is sent automatically.
+ */
+export function InboxReplyForm({
+  commentId,
+  savedReplies,
+  canReply,
+  returnParams,
+}: {
+  commentId: string;
+  savedReplies: SavedReplyOption[];
+  canReply: boolean;
+  returnParams: { platform: string; status: string; lead: string };
+}) {
+  const [text, setText] = useState("");
+
+  function insert(body: string) {
+    setText((prev) => (prev.trim() ? `${prev.trimEnd()}\n${body}` : body));
+  }
+
+  return (
+    <form action={replyCommentAction} className="space-y-3">
+      <input type="hidden" name="commentId" value={commentId} />
+      <input type="hidden" name="platform" value={returnParams.platform} />
+      <input type="hidden" name="status" value={returnParams.status} />
+      <input type="hidden" name="lead" value={returnParams.lead} />
+
+      {savedReplies.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {savedReplies.map((reply) => (
+            <button
+              key={reply.id}
+              type="button"
+              onClick={() => insert(reply.body)}
+              title={reply.body}
+              className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-brand-50 hover:text-brand-800"
+            >
+              {reply.category ? `${reply.category}: ` : ""}
+              {reply.title}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <Textarea
+        name="replyText"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={4}
+        maxLength={2000}
+        placeholder="Write a reply… (posts as the Page/account)"
+        lang="bn"
+      />
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          disabled={!canReply || text.trim().length === 0}
+          title={canReply ? undefined : "Editor role required"}
+        >
+          Send reply
+        </Button>
+        <span className="text-xs text-slate-500">{text.length}/2000</span>
+        {!canReply && (
+          <span className="text-xs text-slate-500">Your role is view-only here.</span>
+        )}
+      </div>
+    </form>
+  );
+}
