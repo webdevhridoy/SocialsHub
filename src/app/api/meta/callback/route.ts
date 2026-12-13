@@ -5,6 +5,7 @@ import { verifyOAuthState } from "@/lib/oauth-state";
 import { MetaApiError, metaProvider } from "@/lib/providers/meta";
 import { MANAGER_ROLES, requireUser, requireWorkspaceMember } from "@/lib/tenant";
 import { discoverAdAccounts } from "@/lib/meta-ads";
+import { checkWorkspaceLimit } from "@/lib/usage";
 
 export const dynamic = "force-dynamic";
 
@@ -50,9 +51,42 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(accountsUrl);
     }
 
+    // M10: plan limit on connected accounts, best-effort. Reconnecting
+    // an already-known account never counts twice; only NEW accounts
+    // consume slots. Excess new accounts are skipped (not silently
+    // dropped without a message — the redirect says so).
+    const existing = await prisma.socialAccount.findMany({
+      where: { workspaceId: state.workspaceId },
+      select: { platform: true, externalId: true },
+    });
+    const existingKeys = new Set(existing.map((a) => `${a.platform}:${a.externalId}`));
+    const newAccounts = discovered.filter(
+      (a) => !existingKeys.has(`${a.platform}:${a.externalId}`),
+    );
+    let allowedNew = newAccounts.length;
+    if (newAccounts.length > 0) {
+      const accountCheck = await checkWorkspaceLimit(
+        state.workspaceId,
+        "accounts",
+        newAccounts.length,
+      );
+      if (!accountCheck.ok) allowedNew = accountCheck.remaining;
+    }
+    const skippedForLimit = newAccounts.length - allowedNew;
+    let newSeen = 0;
+    const toSave = discovered.filter((account) => {
+      if (existingKeys.has(`${account.platform}:${account.externalId}`)) return true;
+      newSeen += 1;
+      return newSeen <= allowedNew;
+    });
+    if (toSave.length === 0) {
+      accountsUrl.searchParams.set("error", "plan_limit_accounts");
+      return NextResponse.redirect(accountsUrl);
+    }
+
     const now = new Date();
     let firstFacebookAccountId: string | null = null;
-    for (const account of discovered) {
+    for (const account of toSave) {
       const data = {
         clientId: state.clientId,
         name: account.name,
@@ -100,7 +134,10 @@ export async function GET(request: NextRequest) {
       console.error("Ad account discovery skipped:", adDiscovery.error);
     }
 
-    accountsUrl.searchParams.set("success", String(discovered.length));
+    accountsUrl.searchParams.set("success", String(toSave.length));
+    if (skippedForLimit > 0) {
+      accountsUrl.searchParams.set("skipped", String(skippedForLimit));
+    }
     return NextResponse.redirect(accountsUrl);
   } catch (error) {
     // Log only the safe message (MetaApiError messages contain no tokens).

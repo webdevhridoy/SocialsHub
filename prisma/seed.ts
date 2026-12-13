@@ -136,8 +136,10 @@ async function main() {
 
   const workspace = await prisma.workspace.upsert({
     where: { slug: "rafiq-agency" },
-    update: { name: "Rafiq Agency" },
-    create: { name: "Rafiq Agency", slug: "rafiq-agency", type: "agency", timezone: "Asia/Dhaka" },
+    // M10: owner workspace is on the agency plan so plan limits never
+    // block the owner (new self-serve workspaces default to free).
+    update: { name: "Rafiq Agency", plan: "agency" },
+    create: { name: "Rafiq Agency", slug: "rafiq-agency", type: "agency", timezone: "Asia/Dhaka", plan: "agency" },
   });
 
   await prisma.workspaceMember.upsert({

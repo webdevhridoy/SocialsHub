@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { parseQueueTimes } from "@/lib/time";
+import { checkWorkspaceLimit } from "@/lib/usage";
 import {
   CLIENT_COOKIE,
   MANAGER_ROLES,
@@ -79,6 +80,11 @@ export async function createClient(formData: FormData) {
   }
   const data = parsed.data;
   await requireWorkspaceMember(user.id, data.workspaceId, MANAGER_ROLES);
+  // M10: plan limit on clients/brands, enforced server-side.
+  const clientCheck = await checkWorkspaceLimit(data.workspaceId, "clients");
+  if (!clientCheck.ok) {
+    redirect(`/dashboard/clients?error=${encodeURIComponent(clientCheck.message)}`);
+  }
   const queueTimes = parseQueueTimesOrNull(data.queueTimes);
   if (data.queueTimes && !queueTimes) {
     redirect(`/dashboard/clients?error=${encodeURIComponent("Invalid queue times. Use 24-hour HH:mm, e.g. 11:00, 19:00.")}`);

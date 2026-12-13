@@ -1,6 +1,7 @@
 // SocialsHub — M1 foundation + M2 Meta connection + M3 composer/media
 // + M4 publishing worker + M5 calendar/queue times + M6 comments inbox
-// + M7 analytics + M8 ads (safety-first) + M9 AI marketing agent schema
+// + M7 analytics + M8 ads (safety-first) + M9 AI marketing agent
+// + M10 SaaS launch (plans, invites, billing scaffold) schema
 // Hierarchy: Workspace (agency/business) -> Client/Brand -> Social accounts
 // Every tenant-owned record carries workspaceId; authorization is enforced
 // server-side in src/lib/tenant.ts on every request.
@@ -29,6 +30,14 @@ enum WorkspaceType {
   agency
   business
   personal
+}
+
+// M10: SaaS plan. New workspaces default to free; the seeded owner
+// workspace is set to agency so the owner is never blocked by limits.
+enum WorkspacePlan {
+  free
+  starter
+  agency
 }
 
 enum ClientStatus {
@@ -69,6 +78,7 @@ model User {
   assignedComments Comment[]         @relation("CommentAssignee")
   createdReports   Report[]
   approvedAiTasks  AiTask[]          @relation("AiTaskApprover")
+  sentInvites      WorkspaceInvite[] @relation("InviteSender")
 
   @@map("users")
 }
@@ -128,6 +138,14 @@ model Workspace {
   // Default 500000 = 5,000 BDT/day. Enforced server-side on every
   // campaign create AND activation; only the owner can change it.
   maxDailyAdBudgetMinor Int           @default(500000)
+  // M10: plan + billing scaffold. planStatus mirrors Stripe subscription
+  // status when billing is configured ("active", "past_due", "canceled");
+  // null = manually managed / free. No charge is possible without
+  // STRIPE_SECRET_KEY + price ids in the server environment.
+  plan                  WorkspacePlan @default(free)
+  planStatus            String?
+  stripeCustomerId      String?
+  stripeSubscriptionId  String?
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
 
@@ -145,6 +163,7 @@ model Workspace {
   adCampaigns     AdCampaign[]
   aiAgentSettings AiAgentSettings[]
   aiTasks         AiTask[]
+  invites         WorkspaceInvite[]
 
   @@map("workspaces")
 }
@@ -786,4 +805,29 @@ model AiGeneration {
 
   @@index([workspaceId, clientId, createdAt])
   @@map("ai_generations")
+}
+
+// ---------- Team invites (M10) ----------
+
+// Only the SHA-256 hash of the invite token is stored; the raw token
+// exists only in the copyable invite link shown once to the inviter
+// (no email service yet — SMTP delivery is a later addition).
+model WorkspaceInvite {
+  id          String        @id @default(cuid())
+  workspaceId String
+  email       String
+  role        WorkspaceRole @default(viewer)
+  tokenHash   String        @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  invitedById String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy User      @relation("InviteSender", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, email])
+  @@index([workspaceId, acceptedAt, expiresAt])
+  @@map("workspace_invites")
 }

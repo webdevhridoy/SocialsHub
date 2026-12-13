@@ -1,0 +1,52 @@
+# SocialsHub — single-VPS stack (M10). See docs/DEPLOYMENT.md.
+# Usage:
+#   cp .env.example .env   # fill real values; DATABASE_URL/REDIS_URL below
+#   docker compose up -d --build
+#   docker compose exec app npx prisma migrate deploy
+#   docker compose exec app npm run db:seed   # first run only
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://socialshub:${POSTGRES_PASSWORD:-socialshub}@postgres:5432/socialshub
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - postgres
+      - redis
+
+  worker:
+    build: .
+    restart: unless-stopped
+    command: npm run worker
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://socialshub:${POSTGRES_PASSWORD:-socialshub}@postgres:5432/socialshub
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - postgres
+      - redis
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: socialshub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-socialshub}
+      POSTGRES_DB: socialshub
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+
+volumes:
+  postgres-data:
+  redis-data:

@@ -15,7 +15,7 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 - Supabase Storage for media (M3; local `public/uploads` dev fallback)
 - BullMQ + Redis for scheduled publishing / background jobs (M4)
 
-## Status: M9 — AI marketing agent
+## Status: M10 — SaaS launch (all milestones M1–M10 built)
 
 M1 (foundation): landing page, register/login, protected dashboard shell,
 workspace + client switcher, clients CRUD with brand profiles, workspace
@@ -111,6 +111,35 @@ decision and hands off to the Ads page — creation stays paused-first
 and activation owner/admin-only (M8). Model calls log usage/cost
 (`ai_generations`). Pure logic is covered by
 `npx tsx scripts/test-ai-agent.ts`.
+
+M10 (SaaS launch): plans with server-side usage limits
+(free 1 client/2 accounts/1 seat/20 AI-mo; starter 5/10/3/200;
+agency 50/100/20/2000 — seeded owner workspace is agency so the
+owner is never blocked), team invites with copyable links (only the
+token hash is stored; email must match to accept; last-owner and
+admin-cannot-grant-owner protections), Stripe billing scaffold
+(checkout + signed webhook only when keys are configured — otherwise
+owner manual activation, audit-logged), public landing with pricing/
+FAQ, privacy/terms/data-deletion pages, security headers, health
+endpoint, in-memory rate limits on AI + invite acceptance, audit-log
+viewer, TikTok/YouTube/LinkedIn coming-soon descriptors (no fake
+connect buttons), Dockerfile + docker-compose, and deployment /
+Meta App Review docs. Pure logic is covered by
+`npx tsx scripts/test-launch.ts`.
+
+### Launch checklist (M10)
+
+- [ ] Live setup with owner: Postgres (Supabase/Neon) + Meta app +
+      Redis + hosting/worker — see `docs/DEPLOYMENT.md` (env checklist,
+      webhook URLs, acceptance test).
+- [ ] Replace placeholder contact email (`src/components/legal-page.tsx`)
+      and confirm privacy/terms/data-deletion pages on the real domain.
+- [ ] Make the GitHub repo private before real client data.
+- [ ] Meta App Review per permission + Business Verification for ads —
+      pack in `docs/META_APP_REVIEW.md`.
+- [ ] Optional: Stripe keys + price ids to enable paid checkout
+      (manual activation works without them); SMTP for invite emails;
+      OpenAI key for real AI generation (template fallback otherwise).
 
 ### AI agent autonomy + OpenAI setup (M9)
 
@@ -294,5 +323,7 @@ GitHub is the single source of truth. Secrets never go in this repo or in AI cha
 ## Docs
 
 - [Master plan](docs/MASTER_PLAN.md) — scope, data model, security rules, milestones M1–M10
+- [Deployment guide](docs/DEPLOYMENT.md) — hosting options, env checklist, webhooks, acceptance test
+- [Meta App Review pack](docs/META_APP_REVIEW.md) — per-permission justifications, screencast script, reviewer instructions
 - [Antigravity prompt](docs/ANTIGRAVITY_PROMPT.md) — builder instructions
 - [ChatGPT review prompt](docs/CHATGPT_REVIEW_PROMPT.md) — reviewer instructions

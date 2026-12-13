@@ -7,7 +7,13 @@ import { signIn } from "next-auth/react";
 import { registerUser } from "@/lib/actions/auth-actions";
 import { Button, Card, FieldError, Input, Label } from "@/components/ui/primitives";
 
-export function LoginForm() {
+/** Only same-site paths may be redirect targets (no open redirect). */
+export function safeCallbackUrl(value?: string): string {
+  if (value && /^\/(invite|dashboard)(\/|$|\?)/.test(value)) return value;
+  return "/dashboard";
+}
+
+export function LoginForm({ callbackUrl }: { callbackUrl?: string }) {
   const router = useRouter();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -27,7 +33,7 @@ export function LoginForm() {
       setError("Invalid email or password.");
       return;
     }
-    router.push("/dashboard");
+    router.push(safeCallbackUrl(callbackUrl));
     router.refresh();
   }
 
@@ -59,7 +65,7 @@ export function LoginForm() {
   );
 }
 
-export function RegisterForm() {
+export function RegisterForm({ callbackUrl }: { callbackUrl?: string }) {
   const router = useRouter();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -84,7 +90,7 @@ export function RegisterForm() {
       router.push("/login");
       return;
     }
-    router.push("/dashboard");
+    router.push(safeCallbackUrl(callbackUrl));
     router.refresh();
   }
 
