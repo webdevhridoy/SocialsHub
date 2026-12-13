@@ -12,6 +12,7 @@ const ITEMS = [
   { href: "/dashboard/inbox", label: "Inbox" },
   { href: "/dashboard/ads", label: "Ads" },
   { href: "/dashboard/analytics", label: "Analytics" },
+  { href: "/dashboard/agent", label: "AI Agent" },
   { href: "/dashboard/accounts", label: "Accounts" },
   { href: "/dashboard/settings", label: "Settings" },
 ];
