@@ -1,4 +1,5 @@
-// SocialsHub — M1 foundation + M2 Meta connection + M3 composer/media schema
+// SocialsHub — M1 foundation + M2 Meta connection + M3 composer/media
+// + M4 publishing worker schema
 // Hierarchy: Workspace (agency/business) -> Client/Brand -> Social accounts
 // Every tenant-owned record carries workspaceId; authorization is enforced
 // server-side in src/lib/tenant.ts on every request.
@@ -319,6 +320,10 @@ model PostDestination {
   externalUrl     String?
   error           String?               @db.Text
   idempotencyKey  String                @unique
+  // M4 publishing worker bookkeeping
+  attempts        Int                   @default(0)
+  lastAttemptAt   DateTime?
+  publishedAt     DateTime?
   createdAt       DateTime              @default(now())
   updatedAt       DateTime              @updatedAt
 
@@ -343,4 +348,22 @@ model PostMedia {
   @@unique([postId, mediaId])
   @@index([postId, sortOrder])
   @@map("post_media")
+}
+
+// ---------- Publishing audit trail (M4) ----------
+
+// One entry per publish attempt/outcome (and future ads actions).
+// refId is the PostDestination id for type "publish".
+model JobLog {
+  id        String   @id @default(cuid())
+  type      String
+  refId     String
+  status    String
+  message   String   @db.Text
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([type, refId, createdAt])
+  @@index([status, createdAt])
+  @@map("job_logs")
 }

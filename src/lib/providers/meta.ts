@@ -1,8 +1,12 @@
 import "server-only";
-import type {
-  DiscoveredAccount,
-  OAuthToken,
-  SocialProvider,
+import {
+  PublishError,
+  type DiscoveredAccount,
+  type OAuthToken,
+  type PublishMedia,
+  type PublishRequest,
+  type PublishResult,
+  type SocialProvider,
 } from "@/lib/providers/types";
 
 /**
@@ -219,4 +223,257 @@ export const metaProvider: SocialProvider = {
     }
     return accounts;
   },
+
+  async publish(request: PublishRequest): Promise<PublishResult> {
+    if (request.platform === "instagram") {
+      return publishInstagram(
+        request.externalId,
+        request.accessToken,
+        request.caption,
+        request.media,
+      );
+    }
+    return publishFacebook(
+      request.externalId,
+      request.accessToken,
+      request.caption,
+      request.media,
+    );
+  },
 };
+
+/* ------------------------------------------------------------------ */
+/* Publishing (M4)                                                     */
+/* ------------------------------------------------------------------ */
+
+async function graphPost<T>(
+  path: string,
+  params: Record<string, string>,
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${GRAPH_BASE}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(params).toString(),
+      cache: "no-store",
+    });
+  } catch {
+    throw new PublishError(
+      "network_error",
+      "Could not reach Meta Graph API. Please try again.",
+    );
+  }
+  const body = (await response.json().catch(() => ({}))) as T & GraphErrorBody;
+  if (!response.ok || body.error) {
+    const code = body.error?.code ?? null;
+    // 190 = invalid/expired token, 200 = permission error: retrying the
+    // same job cannot fix these; the account needs reconnecting.
+    const retryable = code !== 190 && code !== 200;
+    throw new PublishError(
+      code ? `meta_${code}` : "meta_error",
+      body.error?.message ?? `Meta Graph API error (HTTP ${response.status}).`,
+      retryable,
+    );
+  }
+  return body;
+}
+
+/**
+ * Meta fetches media by URL, so it must be publicly reachable.
+ * Local dev uploads (/uploads/...) and localhost URLs can never work.
+ */
+function requirePublicMedia(media: PublishMedia[]): void {
+  for (const item of media) {
+    let url: URL;
+    try {
+      url = new URL(item.url);
+    } catch {
+      throw new PublishError(
+        "media_not_public",
+        `Media URL is not public (${item.url}). Upload via Supabase Storage so Meta can fetch it.`,
+        false,
+      );
+    }
+    if (
+      (url.protocol !== "https:" && url.protocol !== "http:") ||
+      ["localhost", "127.0.0.1", "::1"].includes(url.hostname)
+    ) {
+      throw new PublishError(
+        "media_not_public",
+        `Media URL is not public (${item.url}). Upload via Supabase Storage so Meta can fetch it.`,
+        false,
+      );
+    }
+  }
+}
+
+interface IdResponse {
+  id: string;
+  post_id?: string;
+}
+
+export async function publishFacebook(
+  pageId: string,
+  accessToken: string,
+  caption: string,
+  media: PublishMedia[],
+): Promise<PublishResult> {
+  requirePublicMedia(media);
+  const images = media.filter((m) => m.type === "image");
+  const videos = media.filter((m) => m.type === "video");
+
+  if (videos.length > 0) {
+    const result = await graphPost<IdResponse>(`/${pageId}/videos`, {
+      file_url: videos[0].url,
+      description: caption,
+      access_token: accessToken,
+    });
+    return {
+      externalPostId: result.id,
+      externalUrl: `https://www.facebook.com/${result.id}`,
+      note:
+        media.length > 1
+          ? "Facebook video post published with the first video only; extra media ignored."
+          : undefined,
+    };
+  }
+
+  if (images.length === 1) {
+    const result = await graphPost<IdResponse>(`/${pageId}/photos`, {
+      url: images[0].url,
+      caption,
+      access_token: accessToken,
+    });
+    const postId = result.post_id ?? result.id;
+    return {
+      externalPostId: postId,
+      externalUrl: `https://www.facebook.com/${postId}`,
+    };
+  }
+
+  if (images.length > 1) {
+    // Multi-photo post: upload each photo unpublished, then attach all
+    // to a single feed post.
+    const params: Record<string, string> = {
+      message: caption,
+      access_token: accessToken,
+    };
+    for (const [i, image] of images.entries()) {
+      const photo = await graphPost<IdResponse>(`/${pageId}/photos`, {
+        url: image.url,
+        published: "false",
+        access_token: accessToken,
+      });
+      params[`attached_media[${i}]`] = JSON.stringify({
+        media_fbid: photo.id,
+      });
+    }
+    const result = await graphPost<IdResponse>(`/${pageId}/feed`, params);
+    return {
+      externalPostId: result.id,
+      externalUrl: `https://www.facebook.com/${result.id}`,
+    };
+  }
+
+  const result = await graphPost<IdResponse>(`/${pageId}/feed`, {
+    message: caption,
+    access_token: accessToken,
+  });
+  return {
+    externalPostId: result.id,
+    externalUrl: `https://www.facebook.com/${result.id}`,
+  };
+}
+
+const IG_POLL_INTERVAL_MS = 5_000;
+const IG_POLL_MAX_ATTEMPTS = 60; // ~5 minutes, bounded
+
+export async function publishInstagram(
+  igId: string,
+  accessToken: string,
+  caption: string,
+  media: PublishMedia[],
+): Promise<PublishResult> {
+  requirePublicMedia(media);
+  if (media.length === 0) {
+    throw new PublishError(
+      "ig_media_required",
+      "Instagram posts require at least one image or video.",
+      false,
+    );
+  }
+  // Carousel publishing is out of M4 scope: first item only.
+  const item = media[0];
+  const containerParams: Record<string, string> =
+    item.type === "video"
+      ? {
+          media_type: "REELS",
+          video_url: item.url,
+          caption,
+          access_token: accessToken,
+        }
+      : { image_url: item.url, caption, access_token: accessToken };
+
+  const container = await graphPost<IdResponse>(
+    `/${igId}/media`,
+    containerParams,
+  );
+
+  // Poll container processing until FINISHED (bounded).
+  for (let attempt = 0; attempt < IG_POLL_MAX_ATTEMPTS; attempt++) {
+    const status = await graphGet<{ status_code?: string; status?: string }>(
+      `/${container.id}`,
+      { fields: "status_code,status", access_token: accessToken },
+    ).catch((error: unknown) => {
+      if (error instanceof MetaApiError) {
+        throw new PublishError(
+          error.code ? `meta_${error.code}` : "meta_error",
+          error.message,
+          error.code !== 190 && error.code !== 200,
+        );
+      }
+      throw error;
+    });
+    if (status.status_code === "FINISHED") break;
+    if (status.status_code === "ERROR" || status.status_code === "EXPIRED") {
+      throw new PublishError(
+        "ig_container_error",
+        `Instagram media container ${status.status_code.toLowerCase()}: ${status.status ?? "unknown error"}`,
+        false,
+      );
+    }
+    if (attempt === IG_POLL_MAX_ATTEMPTS - 1) {
+      throw new PublishError(
+        "ig_container_timeout",
+        "Instagram media container did not finish processing in time.",
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, IG_POLL_INTERVAL_MS));
+  }
+
+  const published = await graphPost<IdResponse>(`/${igId}/media_publish`, {
+    creation_id: container.id,
+    access_token: accessToken,
+  });
+
+  let externalUrl: string | null = null;
+  try {
+    const mediaInfo = await graphGet<{ permalink?: string }>(
+      `/${published.id}`,
+      { fields: "permalink", access_token: accessToken },
+    );
+    externalUrl = mediaInfo.permalink ?? null;
+  } catch {
+    // Permalink is nice-to-have; the post is already published.
+  }
+
+  return {
+    externalPostId: published.id,
+    externalUrl,
+    note:
+      media.length > 1
+        ? "Instagram carousel is not supported yet; published with the first media item only."
+        : undefined,
+  };
+}

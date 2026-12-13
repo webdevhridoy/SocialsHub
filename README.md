@@ -15,7 +15,7 @@ First platforms: Facebook Pages + Instagram Business (Meta).
 - Supabase Storage for media (M3; local `public/uploads` dev fallback)
 - BullMQ + Redis for scheduled publishing / background jobs (M4)
 
-## Status: M3 — Composer + media library
+## Status: M4 — Publishing worker
 
 M1 (foundation): landing page, register/login, protected dashboard shell,
 workspace + client switcher, clients CRUD with brand profiles, workspace
@@ -34,9 +34,34 @@ dev-only local `public/uploads` fallback with a UI warning), post composer
 with per-destination captions, "Adapt for Instagram" helper (strips links,
 appends hashtags), media picker, FB/IG live preview, draft → in review →
 approve+schedule flow with role gates (editor+ create/edit, manager+
-approve/schedule), posts table, tenant isolation throughout. Publishing
-itself is M4; Calendar, Inbox, Ads and Analytics remain honest
-"coming in Mx" placeholders.
+approve/schedule), posts table, tenant isolation throughout.
+
+M4 (publishing worker): BullMQ + Redis queue (`social-publishing`, one job
+per destination, job id = idempotency key), a separate worker process
+(`npm run worker`, concurrency 5) with a 60s DB sweep that re-enqueues due
+posts, and an exactly-once publishing core — destinations are claimed with
+a conditional DB update, so duplicate jobs/restarts never double-post.
+Facebook: text, single/multi-photo, and video posts. Instagram: image and
+Reels containers with bounded status polling and permalink capture. Media
+must have a public URL (Supabase Storage) — local `/uploads` media fails
+with a clear `media_not_public` error. Retryable failures retry up to 5
+attempts with exponential backoff; every attempt writes a `JobLog` row.
+Calendar, Inbox, Ads and Analytics remain honest "coming in Mx"
+placeholders.
+
+### Running the worker (M4)
+
+Requirements: Redis reachable at `REDIS_URL` (see `.env.example`), plus the
+same `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY` and Meta env as the web app.
+
+```bash
+npm run worker   # separate process; run alongside `npm run dev` / `npm start`
+```
+
+Scheduling a post enqueues a delayed job per destination; if Redis is
+down at schedule time, scheduling still succeeds and the worker's sweep
+publishes due posts once Redis/worker are back. Publishing semantics are
+covered without DB/Redis/Meta by `npx tsx scripts/test-publishing.ts`.
 
 ### Media storage setup (M3)
 

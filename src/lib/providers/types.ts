@@ -26,7 +26,52 @@ export interface OAuthToken {
   expiresIn: number | null;
 }
 
-export interface SocialProvider {
+/** One media item attached to a post being published. */
+export interface PublishMedia {
+  url: string;
+  type: "image" | "video";
+}
+
+export interface PublishRequest {
+  platform: SocialPlatform;
+  /** Facebook Page id or Instagram Business account id. */
+  externalId: string;
+  /** Plaintext access token (decrypted by the publishing core). */
+  accessToken: string;
+  caption: string;
+  media: PublishMedia[];
+}
+
+export interface PublishResult {
+  externalPostId: string;
+  externalUrl: string | null;
+  /** Limitation note, e.g. extra media ignored on Instagram. */
+  note?: string;
+}
+
+/**
+ * Publishing failure. `retryable=false` means retrying cannot help
+ * (e.g. media URL is not public, Instagram post without media) — the
+ * publishing core marks the destination failed immediately instead of
+ * burning BullMQ retries. Messages must never contain tokens.
+ */
+export class PublishError extends Error {
+  readonly code: string;
+  readonly retryable: boolean;
+  constructor(code: string, message: string, retryable = true) {
+    super(message);
+    this.name = "PublishError";
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+/** The slice of a provider the publishing core depends on (injectable in tests). */
+export interface PublishProvider {
+  publish(request: PublishRequest): Promise<PublishResult>;
+}
+
+export interface SocialProvider extends PublishProvider {
   readonly id: string;
   /** True when all required env vars for this provider are present. */
   isConfigured(): boolean;
