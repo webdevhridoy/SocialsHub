@@ -24,6 +24,19 @@ const COOKIE_OPTS = {
   maxAge: 60 * 60 * 24 * 365,
 };
 
+
+function safeReturnTo(formData: FormData): string {
+  const raw = String(formData.get("returnTo") ?? "");
+  if (
+    (raw === "/dashboard" || raw.startsWith("/dashboard/")) &&
+    !raw.startsWith("//") &&
+    !raw.includes("\\")
+  ) {
+    return raw;
+  }
+  return "/dashboard";
+}
+
 export async function switchWorkspace(formData: FormData) {
   const user = await requireUser();
   const workspaceId = String(formData.get("workspaceId") ?? "");
@@ -33,6 +46,7 @@ export async function switchWorkspace(formData: FormData) {
   store.set(WORKSPACE_COOKIE, workspaceId, COOKIE_OPTS);
   store.delete(CLIENT_COOKIE);
   revalidatePath("/dashboard", "layout");
+  redirect(safeReturnTo(formData));
 }
 
 export async function switchClient(formData: FormData) {
@@ -44,6 +58,7 @@ export async function switchClient(formData: FormData) {
   store.set(WORKSPACE_COOKIE, client.workspaceId, COOKIE_OPTS);
   store.set(CLIENT_COOKIE, client.id, COOKIE_OPTS);
   revalidatePath("/dashboard", "layout");
+  redirect(safeReturnTo(formData));
 }
 
 const clientSchema = z.object({

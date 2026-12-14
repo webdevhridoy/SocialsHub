@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { signOut } from "@/lib/auth";
 import { getActiveContext } from "@/lib/tenant";
-import { SidebarNav } from "@/components/sidebar";
+import { DashboardShell } from "@/components/dashboard-shell";
 import { WorkspaceClientSwitcher } from "@/components/switcher";
 
 export const dynamic = "force-dynamic";
@@ -10,18 +10,12 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   const { user, memberships, membership, workspace, client } = await getActiveContext();
 
   return (
-    <div className="flex min-h-screen">
-      <aside className="flex w-64 shrink-0 flex-col bg-slate-900 px-4 py-5 text-white">
-        <div className="flex items-center gap-2 px-1">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-lg font-extrabold">
-            S
-          </span>
-          <span className="text-lg font-bold">SocialsHub</span>
-        </div>
-
-        <div className="mt-6">
+    <DashboardShell
+      switcher={
+        <>
           {workspace ? (
             <WorkspaceClientSwitcher
+              key={`${workspace.id}:${client?.id ?? ""}`}
               workspaces={memberships.map((m) => ({ id: m.workspace.id, name: m.workspace.name }))}
               clients={workspace.clients.map((c) => ({ id: c.id, name: c.name }))}
               activeWorkspaceId={workspace.id}
@@ -35,11 +29,10 @@ export default async function DashboardLayout({ children }: { children: ReactNod
               Your role: <span className="font-semibold text-slate-200">{membership.role}</span>
             </p>
           )}
-        </div>
-
-        <SidebarNav />
-
-        <div className="mt-auto border-t border-slate-800 pt-4">
+        </>
+      }
+      userFooter={
+        <>
           <p className="truncate px-1 text-sm font-medium">{user.name ?? user.email}</p>
           <p className="truncate px-1 text-xs text-slate-400">{user.email}</p>
           <form
@@ -55,10 +48,10 @@ export default async function DashboardLayout({ children }: { children: ReactNod
               Log out
             </button>
           </form>
-        </div>
-      </aside>
-
-      <main className="min-w-0 flex-1 px-6 py-6 lg:px-10">{children}</main>
-    </div>
+        </>
+      }
+    >
+      {children}
+    </DashboardShell>
   );
 }
