@@ -19,7 +19,7 @@ backoff retries (Option A2 / B / C below).
 |---|---|---|
 | Web app | Vercel | Import the GitHub repo; framework preset Next.js. Set all env vars below. |
 | Postgres | Neon | `DATABASE_URL` = **pooled** string (host contains `-pooler`, `?sslmode=require&pgbouncer=true`). `DIRECT_URL` = non-pooled string, migrations only. |
-| Media | Vercel Blob | Vercel project → Storage → Create Blob store → Connect. Sets `BLOB_READ_WRITE_TOKEN` automatically. Uploads are public URLs Meta can fetch. |
+| Media | Vercel Blob | Vercel project → Storage → Create Blob store with **Public** access (not Private) → tick “Add a read-write token env var to this connection” → Connect. This sets `BLOB_READ_WRITE_TOKEN`; do not revoke that token. Uploads are public URLs Meta can fetch. Redeploy after connecting so the new env vars take effect. |
 | Publishing | Cron endpoint | `GET/POST /api/cron/publish`, secured by `CRON_SECRET`. See "Cron publishing" below. Leave `REDIS_URL` empty. |
 | Redis / worker | — | Not needed on this path. Optional upgrade: Option A2. |
 
