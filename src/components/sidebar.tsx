@@ -20,7 +20,7 @@ const ITEMS = [
   { href: "/dashboard/settings", label: "Settings" },
 ];
 
-export function SidebarNav() {
+export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   return (
     <nav className="mt-4 space-y-1">
@@ -33,6 +33,7 @@ export function SidebarNav() {
           <Link
             key={item.href}
             href={item.href}
+            onClick={onNavigate}
             className={`block rounded-lg px-3 py-2 text-sm font-medium transition ${
               active ? "bg-brand-600 text-white" : "text-slate-300 hover:bg-slate-800 hover:text-white"
             }`}

@@ -87,7 +87,7 @@ export default async function MediaPage({
           <h2 className="text-base font-semibold text-slate-900">Upload media</h2>
           <form action={uploadMedia} className="mt-4 flex flex-wrap items-end gap-3">
             <input type="hidden" name="clientId" value={client.id} />
-            <div className="min-w-64 flex-1">
+            <div className="min-w-0 flex-1 sm:min-w-64">
               <Label htmlFor="file">
                 Image (JPEG/PNG/WebP/GIF, max 10 MB) or video (MP4/MOV/WebM, max 100 MB)
               </Label>
