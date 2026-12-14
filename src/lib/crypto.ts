@@ -36,6 +36,12 @@ export function isEncryptionConfigured(): boolean {
   }
 }
 
+/** Status only — never returns or logs the key value. */
+export function encryptionKeyStatus(): "valid" | "missing" | "invalid" {
+  if (!process.env.TOKEN_ENCRYPTION_KEY?.trim()) return "missing";
+  return isEncryptionConfigured() ? "valid" : "invalid";
+}
+
 export function encryptToken(plaintext: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", getKey(), iv);

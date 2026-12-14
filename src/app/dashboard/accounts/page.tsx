@@ -13,11 +13,12 @@ import {
   SKIP_ASSIGNMENT,
   accountHealth,
   deleteDecision,
+  suggestedClientId,
   type PendingAccount,
 } from "@/lib/account-manager";
-import { isEncryptionConfigured } from "@/lib/crypto";
+import { encryptionKeyStatus, isEncryptionConfigured } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
-import { isMetaConfigured } from "@/lib/providers/meta";
+import { isMetaConfigured, metaConfigStatus } from "@/lib/providers/meta";
 import { PROVIDER_STUBS } from "@/lib/providers/stubs";
 import { MANAGER_ROLES, getActiveContext } from "@/lib/tenant";
 import { Button, Card } from "@/components/ui/primitives";
@@ -197,6 +198,31 @@ export default async function AccountsPage({
           <h2 className="text-base font-semibold text-slate-900">
             Meta setup required (one-time)
           </h2>
+          <ul className="mt-3 space-y-1 text-sm text-slate-700">
+            {Object.entries(metaConfigStatus()).map(([name, present]) => (
+              <li key={name}>
+                {present ? "✅" : "❌"}{" "}
+                <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{name}</code>{" "}
+                {present ? "is set" : "is missing or empty"}
+              </li>
+            ))}
+            <li>
+              {encryptionKeyStatus() === "valid" ? "✅" : "❌"}{" "}
+              <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">
+                TOKEN_ENCRYPTION_KEY
+              </code>{" "}
+              {encryptionKeyStatus() === "valid"
+                ? "is valid"
+                : encryptionKeyStatus() === "missing"
+                  ? "is missing"
+                  : "is set but invalid — it must be 44-character base64 (32 bytes)"}
+            </li>
+          </ul>
+          <p className="mt-2 text-sm text-slate-600">
+            Fix only the ❌ items in Vercel (Production), then redeploy. If no
+            accounts are connected yet, replacing an invalid
+            TOKEN_ENCRYPTION_KEY is safe — nothing is encrypted with it yet.
+          </p>
           <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-slate-700">
             <li>
               Create an app at{" "}
@@ -272,7 +298,11 @@ export default async function AccountsPage({
                   </div>
                   <select
                     name={`assign_${index}`}
-                    defaultValue={existing?.clientId ?? pending.defaultClientId}
+                    defaultValue={
+                      existing?.clientId ??
+                      suggestedClientId(account.name, account.username, clients) ??
+                      pending.defaultClientId
+                    }
                     aria-label={`Assign ${account.name} to a client`}
                     className={selectClass}
                   >
@@ -375,6 +405,7 @@ export default async function AccountsPage({
                               className="flex flex-col gap-2 sm:flex-row sm:items-center"
                             >
                               <input type="hidden" name="accountId" value={account.id} />
+                              <span className="text-sm text-slate-500">Move to:</span>
                               <select
                                 name="targetClientId"
                                 defaultValue={account.clientId}

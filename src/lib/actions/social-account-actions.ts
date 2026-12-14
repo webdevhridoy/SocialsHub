@@ -196,17 +196,31 @@ export async function moveSocialAccount(formData: FormData) {
   back({ msg: `"${account.name}" moved to ${target.name}.` });
 }
 
-async function loadPending(userId: string, pendingId: string) {
+async function loadPending(
+  userId: string,
+  pendingId: string,
+  opts?: { missingMeansDone?: boolean },
+) {
   const pending = await prisma.pendingMetaConnection.findFirst({
     where: {
       id: pendingId,
       workspace: { members: { some: { userId } } },
     },
   });
-  if (!pending) back({ error: "That connection session was not found. Click Connect Meta again." });
+  if (!pending) {
+    // Confirm is idempotent: a double-submit (or refresh after success)
+    // finds the staged session already consumed — that is success, not
+    // an error. The connected accounts are listed below either way.
+    if (opts?.missingMeansDone) {
+      back({
+        msg: "That connection was already confirmed — your connected accounts are listed below. Click Connect Meta if anything is still missing.",
+      });
+    }
+    back({ error: "That connection session was not found. Click Connect Meta again." });
+  }
   await requireWorkspaceMember(userId, pending.workspaceId, MANAGER_ROLES);
   if (pending.expiresAt.getTime() < Date.now()) {
-    await prisma.pendingMetaConnection.delete({ where: { id: pending.id } });
+    await prisma.pendingMetaConnection.deleteMany({ where: { id: pending.id } });
     back({
       error: "That connection session expired (30 minutes). Click Connect Meta again — nothing was connected.",
     });
@@ -224,7 +238,9 @@ async function loadPending(userId: string, pendingId: string) {
  */
 export async function confirmPendingConnection(formData: FormData) {
   const user = await requireUser();
-  const pending = await loadPending(user.id, String(formData.get("pendingId") ?? ""));
+  const pending = await loadPending(user.id, String(formData.get("pendingId") ?? ""), {
+    missingMeansDone: true,
+  });
   const pendingAccounts = pending.accounts as unknown as PendingAccount[];
 
   const clients = await prisma.client.findMany({
@@ -314,7 +330,7 @@ export async function confirmPendingConnection(formData: FormData) {
     });
   }
 
-  await prisma.pendingMetaConnection.delete({ where: { id: pending.id } });
+  await prisma.pendingMetaConnection.deleteMany({ where: { id: pending.id } });
   await audit(
     "social_account_connect",
     pending.id,
@@ -336,7 +352,7 @@ export async function confirmPendingConnection(formData: FormData) {
 export async function cancelPendingConnection(formData: FormData) {
   const user = await requireUser();
   const pending = await loadPending(user.id, String(formData.get("pendingId") ?? ""));
-  await prisma.pendingMetaConnection.delete({ where: { id: pending.id } });
+  await prisma.pendingMetaConnection.deleteMany({ where: { id: pending.id } });
   await audit(
     "social_account_connect",
     pending.id,

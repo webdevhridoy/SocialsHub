@@ -131,3 +131,29 @@ export function deleteConfirmationMatches(
 ): boolean {
   return typed.trim().toLowerCase() === accountName.trim().toLowerCase();
 }
+
+/**
+ * Smart picker default: match a discovered account to the client whose
+ * name appears in the account name/username (normalized to lowercase
+ * alphanumerics, so "Krishi Bazar - কৃষিবাজার" and "@krishibazar.si"
+ * both match client "Krishi Bazar", and "Raifa's Mart" matches itself).
+ * Longest client name wins; returns null when nothing matches.
+ */
+export function suggestedClientId(
+  accountName: string,
+  username: string | null,
+  clients: { id: string; name: string }[],
+): string | null {
+  const normalize = (value: string) =>
+    value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const haystacks = [normalize(accountName), normalize(username ?? "")].filter(Boolean);
+  let best: { id: string; length: number } | null = null;
+  for (const client of clients) {
+    const needle = normalize(client.name);
+    if (needle.length < 3) continue;
+    if (haystacks.some((h) => h.includes(needle))) {
+      if (!best || needle.length > best.length) best = { id: client.id, length: needle.length };
+    }
+  }
+  return best?.id ?? null;
+}
