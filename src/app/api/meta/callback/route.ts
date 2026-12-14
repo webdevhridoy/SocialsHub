@@ -7,6 +7,7 @@ import { verifyOAuthState } from "@/lib/oauth-state";
 import { MetaApiError, metaProvider } from "@/lib/providers/meta";
 import { MANAGER_ROLES, requireUser, requireWorkspaceMember } from "@/lib/tenant";
 import { discoverAdAccounts } from "@/lib/meta-ads";
+import { subscribePageWebhooksBestEffort } from "@/lib/meta-webhook-subscribe";
 
 export const dynamic = "force-dynamic";
 
@@ -115,9 +116,26 @@ export async function GET(request: NextRequest) {
       if (!adDiscovery.ok) {
         console.error("Ad account discovery skipped:", adDiscovery.error);
       }
+      // Re-subscribe the Page to comment webhooks with the fresh token
+      // (best-effort — never fails the reconnect; the Accounts page
+      // "Enable comment webhooks" button retries).
+      let webhookNote = "";
+      if (target.platform === "facebook") {
+        const outcome = await subscribePageWebhooksBestEffort({
+          id: target.id,
+          workspaceId: state.workspaceId,
+          clientId: target.clientId,
+          name: target.name,
+          externalId: target.externalId,
+          accessTokenEncrypted: encryptToken(match.accessToken),
+        });
+        webhookNote = outcome.ok
+          ? " Comment webhooks enabled."
+          : ` ⚠️ Comment webhooks could not be enabled (${outcome.error}) — use "Enable comment webhooks" next to the Page below to retry.`;
+      }
       accountsUrl.searchParams.set(
         "msg",
-        `Reconnected "${target.name}" — token refreshed, same client.`,
+        `Reconnected "${target.name}" — token refreshed, same client.${webhookNote}`,
       );
       return NextResponse.redirect(accountsUrl);
     }

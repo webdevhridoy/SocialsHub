@@ -14,8 +14,11 @@ import { upsertNormalizedComment } from "@/lib/meta-comments";
  * - Callback URL: https://<your-domain>/api/webhooks/meta
  * - Verify token: the META_WEBHOOK_VERIFY_TOKEN env value
  * - Subscribe the Page object field "feed" and the Instagram object
- *   field "comments"; each Page/IG account must also be subscribed to
- *   the app (Graph: POST /{page-id}/subscribed_apps).
+ *   field "comments". Each Page must also be subscribed to the app
+ *   (Graph: POST /{page-id}/subscribed_apps) — SocialsHub now does
+ *   that automatically on Page connect/reconnect, with an "Enable
+ *   comment webhooks" button on Dashboard → Accounts for Pages
+ *   connected earlier (see src/lib/meta-webhooks.ts).
  *
  * GET answers Meta's hub challenge. POST verifies the
  * X-Hub-Signature-256 HMAC with META_APP_SECRET, stores the raw

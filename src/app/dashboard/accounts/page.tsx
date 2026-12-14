@@ -3,6 +3,7 @@ import {
   confirmPendingConnection,
   deleteSocialAccount,
   disconnectSocialAccount,
+  enableCommentWebhooks,
   moveSocialAccount,
 } from "@/lib/actions/social-account-actions";
 import {
@@ -334,6 +335,15 @@ export default async function AccountsPage({
         <h2 className="text-base font-semibold text-slate-900">
           Connected accounts by client
         </h2>
+        <p className="mt-1 text-sm text-slate-600">
+          Newly connected and reconnected Facebook Pages are subscribed to
+          comment webhooks automatically. For a Page connected earlier,
+          click <strong>Enable comment webhooks</strong> once — without it
+          Meta never delivers that Page&apos;s comment events. Instagram
+          comment webhooks are switched on at app level (Instagram{" "}
+          <code>comments</code> field in the Meta app dashboard); there is
+          no per-account button for Instagram.
+        </p>
         {accounts.length === 0 ? (
           <p className="mt-3 text-sm text-slate-600">
             No accounts connected yet. Select a client, click{" "}
@@ -393,6 +403,15 @@ export default async function AccountsPage({
                                 Reconnect
                               </Button>
                             </a>
+                            {account.platform === "facebook" &&
+                            account.status !== "disconnected" ? (
+                              <form action={enableCommentWebhooks}>
+                                <input type="hidden" name="accountId" value={account.id} />
+                                <Button type="submit" variant="secondary" className="w-full sm:w-auto">
+                                  Enable comment webhooks
+                                </Button>
+                              </form>
+                            ) : null}
                             {account.status !== "disconnected" ? (
                               <form action={disconnectSocialAccount}>
                                 <input type="hidden" name="accountId" value={account.id} />

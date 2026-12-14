@@ -158,7 +158,7 @@ seeded owner password immediately** (or seed with `SEED_OWNER_PASSWORD`).
 
 | Webhook | URL | Setup |
 |---|---|---|
-| Meta comments | `https://<domain>/api/webhooks/meta` | Verify token = `META_WEBHOOK_VERIFY_TOKEN`; subscribe Page `feed` + Instagram `comments`; subscribe each Page via `POST /{page-id}/subscribed_apps`. |
+| Meta comments | `https://<domain>/api/webhooks/meta` | Verify token = `META_WEBHOOK_VERIFY_TOKEN`; in the Meta app dashboard subscribe the Page `feed` field + Instagram `comments` field. Each Page is then subscribed to the app automatically on connect/reconnect (`POST /{page-id}/subscribed_apps`, `subscribed_fields=feed`, needs `pages_manage_metadata`); for Pages connected before that existed — or after a failed attempt — click **Enable comment webhooks** next to the Page on Dashboard → Accounts. Instagram has no per-account subscription call; it relies on the app-level `comments` field above. |
 | Cron publish | `https://<domain>/api/cron/publish` | Header `Authorization: Bearer <CRON_SECRET>` (or `x-cron-secret`). Hobby: external scheduler every 5 min; `vercel.json` daily fallback. Pro: `*/5 * * * *` in `vercel.json`. |
 | Stripe billing | `https://<domain>/api/webhooks/stripe` | Events: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`. Signing secret → `STRIPE_WEBHOOK_SECRET`. |
 
