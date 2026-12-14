@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { WorkspaceRole } from "@prisma/client";
@@ -54,14 +55,18 @@ export type Membership = Awaited<ReturnType<typeof getMemberships>>[number];
  * Selection comes from cookies but is always re-validated against
  * membership — a forged cookie can never reach another tenant's data.
  */
-export async function getActiveContext() {
+// cache(): layout + page both call this per request; dedupe the
+// auth + membership queries instead of running them twice.
+export const getActiveContext = cache(async () => {
   const user = await requireUser();
-  const memberships = await getMemberships(user.id);
+  const [memberships, cookieStore] = await Promise.all([
+    getMemberships(user.id),
+    cookies(),
+  ]);
   if (memberships.length === 0) {
     return { user, memberships, membership: null, workspace: null, client: null };
   }
 
-  const cookieStore = await cookies();
   const wantedWorkspace = cookieStore.get(WORKSPACE_COOKIE)?.value;
   const wantedClient = cookieStore.get(CLIENT_COOKIE)?.value;
 
@@ -72,7 +77,7 @@ export async function getActiveContext() {
     workspace.clients.find((c) => c.id === wantedClient) ?? workspace.clients[0] ?? null;
 
   return { user, memberships, membership, workspace, client };
-}
+});
 
 /**
  * Authorization gate for mutations: the user must be a member of the

@@ -27,18 +27,21 @@ Steps:
 
 1. **Neon**: create a project/database. Copy both connection strings:
    pooled (runtime `DATABASE_URL`) and direct (`DIRECT_URL`).
-2. **Migrate + seed** from your machine (migrations must not run
-   through the pooler):
-   ```bash
-   DATABASE_URL="<DIRECT_URL>" npx prisma migrate deploy
-   DATABASE_URL="<DIRECT_URL>" SEED_OWNER_PASSWORD="<strong password>" npm run db:seed
-   ```
-   `schema.prisma` intentionally has no `directUrl`: referencing an
-   env var that local/Docker setups don't set would break them, so
-   the direct string is supplied only for these commands.
+2. **Region**: `vercel.json` pins functions to `sin1` (Singapore),
+   next to the Neon `ap-southeast-1` database. Do not remove this —
+   the Vercel default (US East) makes every dashboard query cross
+   the Pacific and the app feels very slow from Bangladesh.
 3. **Vercel**: import the repo, add every env var from the checklist
    (Production), connect a Blob store (sets `BLOB_READ_WRITE_TOKEN`),
    set a generated `CRON_SECRET` (`openssl rand -hex 32`), deploy.
+   **Leave the Build Command override OFF/default** — the project's
+   own build (`scripts/build.mjs`) runs `prisma migrate deploy`
+   against `DIRECT_URL` on Vercel, then seeds only if both
+   `SEED_OWNER_EMAIL` and `SEED_OWNER_PASSWORD` are set, then builds
+   Next.js. The build fails loudly if `DIRECT_URL` is missing.
+   After the first successful owner login, **delete
+   `SEED_OWNER_PASSWORD`** from Vercel so future deploys skip the
+   seed and cannot reset the owner password.
 4. **Meta app**: set `META_REDIRECT_URI=https://<domain>/api/meta/callback`
    and register the same URI in Facebook Login settings.
 5. **Cron**: set up the external 5-minute scheduler below (Hobby) or
@@ -128,7 +131,7 @@ installed or managed. Same env checklist.
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_STORAGE_BUCKET` | media alt | Alternative to Blob: Supabase project settings + a **public** bucket. Ignored when `BLOB_READ_WRITE_TOKEN` is set. Media URLs must be public for Meta to fetch. |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | optional | AI agent. Without a key it uses labeled template drafts. Default model `gpt-4o-mini`. |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `STRIPE_PRICE_STARTER` / `STRIPE_PRICE_AGENCY` | optional | Billing scaffold. Without them no charge is possible; owner activates plans manually. |
-| `SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` | seed only | Override the dev owner login before seeding production. |
+| `SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` | first deploy only | Owner login created by the build-time seed. Both must be set for the seed to run; production seeding refuses default credentials. **Delete `SEED_OWNER_PASSWORD` after first login.** |
 
 Secrets live only in the host's env settings / `.env` on the server —
 never in git, never in AI chats.
