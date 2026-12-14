@@ -8,7 +8,7 @@ import {
   syncAdInsightsAction,
   updateBudgetCapAction,
 } from "@/lib/actions/ads-actions";
-import { OBJECTIVE_LABELS, formatBDT, maxSpendMinor, type AdObjective } from "@/lib/ads";
+import { OBJECTIVE_LABELS, adAccountsForClientWhere, formatBDT, maxSpendMinor, type AdObjective } from "@/lib/ads";
 import { formatDateTimeInTimeZone } from "@/lib/time";
 import { BoostForm } from "@/components/boost-form";
 import { Button, Card, Input, Label } from "@/components/ui/primitives";
@@ -96,7 +96,7 @@ export default async function AdsPage({
       },
     }),
     prisma.adAccount.findMany({
-      where: { workspaceId: workspace.id, clientId: client.id },
+      where: adAccountsForClientWhere(workspace.id, client.id),
       orderBy: { name: "asc" },
     }),
   ]);
@@ -280,7 +280,7 @@ export default async function AdsPage({
           </p>
         ) : adAccounts.length === 0 ? (
           <p className="mt-3 text-sm text-slate-600">
-            No ad account is assigned to {client.name} yet. Click{" "}
+            No ad account is assigned to {client.name} or shared with all brands yet. Click{" "}
             <strong>Sync ad accounts</strong> above (or reconnect Meta from the{" "}
             <Link href="/dashboard/accounts" className="font-semibold text-brand-700 hover:underline">
               Accounts page
@@ -307,7 +307,7 @@ export default async function AdsPage({
               }))}
               adAccounts={adAccounts.map((a) => ({
                 id: a.id,
-                label: `${a.name} (act_${a.providerAccountId}, ${a.currency})`,
+                label: `${a.name} (act_${a.providerAccountId}, ${a.currency})${a.shared ? " · shared with all brands" : ""}`,
               }))}
             />
           </div>

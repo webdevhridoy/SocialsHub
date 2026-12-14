@@ -8,6 +8,7 @@ import {
 import {
   assignAdAccountAction,
   syncAdAccountsAction,
+  toggleSharedAdAccountAction,
 } from "@/lib/actions/ads-actions";
 import {
   SKIP_ASSIGNMENT,
@@ -481,8 +482,10 @@ export default async function AccountsPage({
             <p className="mt-1 text-sm text-slate-600">
               Discovered during Connect Meta / Reconnect. New ad accounts start{" "}
               <strong>unassigned</strong> — assign each to a client before
-              boosting, or unassign it here. Campaigns are always created
-              PAUSED; nothing spends without manual activation.
+              boosting, or turn on <strong>Share with all brands</strong> so
+              one ad account (one card) can boost every brand&apos;s posts.
+              Campaigns are always created PAUSED; nothing spends without
+              manual activation.
             </p>
           </div>
           {canManage && client ? (
@@ -515,6 +518,11 @@ export default async function AccountsPage({
                   </p>
                   <p className="text-xs text-slate-500">
                     Assigned to: {adAccount.client?.name ?? "— unassigned —"}
+                    {adAccount.shared ? (
+                      <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">
+                        Shared with all brands
+                      </span>
+                    ) : null}
                   </p>
                 </div>
                 {canManage && client ? (
@@ -536,6 +544,18 @@ export default async function AccountsPage({
                       ))}
                     </select>
                     <Button type="submit" variant="secondary">Save</Button>
+                  </form>
+                ) : null}
+                {canManage && client ? (
+                  <form action={toggleSharedAdAccountAction}>
+                    <input type="hidden" name="clientId" value={client.id} />
+                    <input type="hidden" name="adAccountId" value={adAccount.id} />
+                    <input type="hidden" name="returnTo" value="/dashboard/accounts" />
+                    <Button type="submit" variant="secondary">
+                      {adAccount.shared
+                        ? "Stop sharing with all brands"
+                        : "Share with all brands"}
+                    </Button>
                   </form>
                 ) : null}
               </li>
