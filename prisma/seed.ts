@@ -3,7 +3,20 @@ import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
 
-// Local-development seed only. Change/remove before any real deployment.
+// In production (incl. Vercel builds) the owner credentials MUST come
+// from SEED_OWNER_EMAIL / SEED_OWNER_PASSWORD. The defaults below are
+// local-development only and must never create a production login.
+const IS_PRODUCTION =
+  process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+if (
+  IS_PRODUCTION &&
+  (!process.env.SEED_OWNER_EMAIL || !process.env.SEED_OWNER_PASSWORD)
+) {
+  throw new Error(
+    "Refusing to seed in production without SEED_OWNER_EMAIL and " +
+      "SEED_OWNER_PASSWORD set (default credentials are local-dev only).",
+  );
+}
 const OWNER_EMAIL = process.env.SEED_OWNER_EMAIL ?? "owner@socialshub.local";
 const OWNER_PASSWORD = process.env.SEED_OWNER_PASSWORD ?? "socialshub-dev-123";
 
@@ -184,7 +197,7 @@ async function main() {
   }
 
   console.log(`Seeded workspace "${workspace.name}" with ${CLIENTS.length} clients.`);
-  console.log(`Owner login (local dev only): ${OWNER_EMAIL} / ${OWNER_PASSWORD}`);
+  console.log(`Owner login: ${OWNER_EMAIL} (password not logged).`);
 }
 
 main()
