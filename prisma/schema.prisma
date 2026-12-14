@@ -624,6 +624,9 @@ model AdAccount {
   currency          String   @default("BDT")
   timezoneName      String?
   accountStatus     Int? // Meta account_status (1 = active)
+  // Shared: usable for boosting every brand/client in the workspace
+  // (one card for all Pages), regardless of clientId assignment.
+  shared            Boolean  @default(false)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -634,6 +637,7 @@ model AdAccount {
 
   @@unique([workspaceId, providerAccountId])
   @@index([workspaceId, clientId])
+  @@index([workspaceId, shared])
   @@map("ad_accounts")
 }
 

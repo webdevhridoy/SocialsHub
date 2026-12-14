@@ -12,6 +12,7 @@ import {
   requireWorkspaceMember,
 } from "@/lib/tenant";
 import {
+  adAccountVisibleToClient,
   budgetConfirmationMatches,
   buildTargetingSpec,
   formatBDT,
@@ -151,9 +152,9 @@ export async function createBoostAction(formData: FormData) {
   if (!adAccount) {
     backTo("/dashboard/ads", { error: "Choose an ad account for this boost." });
   }
-  if (adAccount.clientId !== client.id) {
+  if (!adAccountVisibleToClient(adAccount, client.id)) {
     backTo("/dashboard/ads", {
-      error: `Ad account "${adAccount.name}" is not assigned to ${client.name}. Assign it on the Accounts page first.`,
+      error: `Ad account "${adAccount.name}" is not assigned to ${client.name} and is not shared. Assign it or turn on "Share with all brands" on the Accounts page first.`,
     });
   }
   if (dailyBudgetMinor === null) {
@@ -529,6 +530,43 @@ export async function assignAdAccountAction(formData: FormData) {
   revalidatePath("/dashboard/ads");
   revalidatePath("/dashboard/accounts");
   backTo(path, { msg: `Ad account "${adAccount.name}" is now ${assignedName}.` });
+}
+
+/**
+ * Toggle "Share with all brands" on an ad account (manager+).
+ * A shared ad account (one card) can boost posts for every
+ * brand/client in the workspace. Campaigns still start PAUSED.
+ */
+export async function toggleSharedAdAccountAction(formData: FormData) {
+  const { user, client } = await loadClient(formData);
+  await requireWorkspaceMember(user.id, client.workspaceId, MANAGER_ROLES);
+  const path = returnPath(formData);
+
+  const adAccountId = String(formData.get("adAccountId") ?? "");
+  const adAccount = await prisma.adAccount.findFirst({
+    where: { id: adAccountId, workspaceId: client.workspaceId },
+  });
+  if (!adAccount) backTo(path, { error: "Ad account not found in this workspace." });
+
+  const shared = !adAccount.shared;
+  await prisma.adAccount.update({
+    where: { id: adAccount.id },
+    data: { shared },
+  });
+  await audit(
+    "ads_account_share_toggle",
+    adAccount.id,
+    shared ? "shared" : "unshared",
+    `Ad account "${adAccount.name}" ${shared ? "shared with all brands" : "no longer shared with all brands"} by ${user.email ?? user.id}.`,
+    { workspaceId: client.workspaceId, shared },
+  );
+  revalidatePath("/dashboard/ads");
+  revalidatePath("/dashboard/accounts");
+  backTo(path, {
+    msg: shared
+      ? `Ad account "${adAccount.name}" is now shared — every brand can boost with it (campaigns still start PAUSED).`
+      : `Ad account "${adAccount.name}" is no longer shared with all brands.`,
+  });
 }
 
 /** Sync campaign spend/results snapshots for the client's ad accounts. */

@@ -332,3 +332,29 @@ export function budgetConfirmationMatches(
   const parsed = parseBDTToMinor(typed);
   return parsed !== null && parsed === dailyBudgetMinor;
 }
+
+/**
+ * Shared ad accounts: one ad account (one card) can boost posts for
+ * every brand/client in the same workspace when `shared` is true,
+ * regardless of its clientId assignment. Tenant isolation is kept by
+ * always scoping queries to the workspace first.
+ */
+export interface AdAccountVisibility {
+  clientId: string | null;
+  shared: boolean;
+}
+
+export function adAccountVisibleToClient(
+  account: AdAccountVisibility,
+  clientId: string,
+): boolean {
+  return account.shared || account.clientId === clientId;
+}
+
+/** Prisma where-clause: ad accounts usable by a client in a workspace. */
+export function adAccountsForClientWhere(workspaceId: string, clientId: string) {
+  return {
+    workspaceId,
+    OR: [{ clientId }, { shared: true }],
+  };
+}
