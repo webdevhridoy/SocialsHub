@@ -79,6 +79,7 @@ model User {
   createdReports   Report[]
   approvedAiTasks  AiTask[]          @relation("AiTaskApprover")
   sentInvites      WorkspaceInvite[] @relation("InviteSender")
+  pendingMetaConnections PendingMetaConnection[]
 
   @@map("users")
 }
@@ -164,6 +165,7 @@ model Workspace {
   aiAgentSettings AiAgentSettings[]
   aiTasks         AiTask[]
   invites         WorkspaceInvite[]
+  pendingMetaConnections PendingMetaConnection[]
 
   @@map("workspaces")
 }
@@ -830,4 +832,27 @@ model WorkspaceInvite {
   @@index([workspaceId, email])
   @@index([workspaceId, acceptedAt, expiresAt])
   @@map("workspace_invites")
+}
+
+// ---------- Pending Meta connection (account manager) ----------
+
+// Staging row between Meta OAuth discovery and the assignment picker:
+// discovered Pages/IG wait here (tokens AES-256-GCM encrypted, exactly
+// like SocialAccount) until a manager assigns each to a client or
+// chooses "Don't connect". Short-lived; expired rows are deleted on
+// read/confirm and never become connected accounts by themselves.
+model PendingMetaConnection {
+  id              String   @id @default(cuid())
+  workspaceId     String
+  userId          String
+  defaultClientId String
+  accounts        Json // PendingAccount[] (src/lib/account-manager.ts)
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, expiresAt])
+  @@map("pending_meta_connections")
 }

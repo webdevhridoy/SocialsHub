@@ -1,8 +1,20 @@
-import { disconnectSocialAccount } from "@/lib/actions/social-account-actions";
+import {
+  cancelPendingConnection,
+  confirmPendingConnection,
+  deleteSocialAccount,
+  disconnectSocialAccount,
+  moveSocialAccount,
+} from "@/lib/actions/social-account-actions";
 import {
   assignAdAccountAction,
   syncAdAccountsAction,
 } from "@/lib/actions/ads-actions";
+import {
+  SKIP_ASSIGNMENT,
+  accountHealth,
+  deleteDecision,
+  type PendingAccount,
+} from "@/lib/account-manager";
 import { isEncryptionConfigured } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { isMetaConfigured } from "@/lib/providers/meta";
@@ -14,7 +26,7 @@ export const dynamic = "force-dynamic";
 
 const ERROR_MESSAGES: Record<string, string> = {
   meta_not_configured:
-    "Meta is not configured yet. Add META_APP_ID, META_APP_SECRET, META_REDIRECT_URI and TOKEN_ENCRYPTION_KEY to .env (see setup steps below), then restart the server.",
+    "Meta is not configured yet. Add META_APP_ID, META_APP_SECRET, META_REDIRECT_URI and TOKEN_ENCRYPTION_KEY in Vercel env vars (see setup steps below), then redeploy.",
   meta_denied: "Meta connection was cancelled or denied. No accounts were connected.",
   invalid_state:
     "The connection link expired or was invalid. Please click Connect Meta and try again.",
@@ -22,8 +34,8 @@ const ERROR_MESSAGES: Record<string, string> = {
     "No Facebook Pages were found for that Meta account. Make sure you manage at least one Page and granted the requested permissions.",
   no_client: "Create or select a client first, then connect its accounts.",
   forbidden: "Only workspace owners, admins and managers can connect accounts.",
-  plan_limit_accounts:
-    "Plan limit reached for connected accounts. Upgrade the plan on the Billing page, then reconnect — no new accounts were added.",
+  reconnect_not_found:
+    "That account was not found in the Meta login you used. Reconnect with the Facebook profile that manages this Page, or use Connect Meta to add it as new.",
   connect_failed:
     "Connecting to Meta failed. Check the app credentials and redirect URI, then try again.",
 };
@@ -37,34 +49,53 @@ function formatDate(date: Date | null, timezone: string): string {
   }).format(date);
 }
 
-function StatusBadge({ status }: { status: string }) {
+function HealthBadge({ status, tokenExpiresAt }: { status: string; tokenExpiresAt: Date | null }) {
+  const health = accountHealth(status, tokenExpiresAt);
   const styles: Record<string, string> = {
     connected: "bg-emerald-100 text-emerald-800",
+    expiring_soon: "bg-amber-100 text-amber-800",
+    expired: "bg-red-100 text-red-800",
     needs_reauthorization: "bg-amber-100 text-amber-800",
     disconnected: "bg-slate-200 text-slate-600",
   };
   const labels: Record<string, string> = {
     connected: "Connected",
+    expiring_soon: "Token expiring soon",
+    expired: "Token expired — reconnect",
     needs_reauthorization: "Needs reconnect",
     disconnected: "Disconnected",
   };
   return (
     <span
-      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${styles[status] ?? styles.disconnected}`}
+      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${styles[health]}`}
     >
-      {labels[status] ?? status}
+      {labels[health]}
     </span>
   );
 }
+
+function PlatformIcon({ platform }: { platform: string }) {
+  return (
+    <span
+      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-white ${
+        platform === "facebook" ? "bg-blue-600" : "bg-pink-600"
+      }`}
+      aria-hidden
+    >
+      {platform === "facebook" ? "f" : "◎"}
+    </span>
+  );
+}
+
+const selectClass =
+  "w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:w-auto";
 
 export default async function AccountsPage({
   searchParams,
 }: {
   searchParams: Promise<{
-    success?: string;
-    skipped?: string;
+    pending?: string;
     error?: string;
-    disconnected?: string;
     msg?: string;
   }>;
 }) {
@@ -72,24 +103,36 @@ export default async function AccountsPage({
   const { membership, workspace, client } = await getActiveContext();
   const configured = isMetaConfigured() && isEncryptionConfigured();
   const canManage = membership ? MANAGER_ROLES.includes(membership.role) : false;
+  const timezone = client?.timezone ?? workspace?.timezone ?? "Asia/Dhaka";
+  const clients = workspace?.clients ?? [];
 
-  const accounts =
-    workspace && client
-      ? await prisma.socialAccount.findMany({
-          where: { workspaceId: workspace.id, clientId: client.id },
-          orderBy: [{ platform: "asc" }, { name: "asc" }],
-          select: {
-            id: true,
-            platform: true,
-            name: true,
-            username: true,
-            profileUrl: true,
-            status: true,
-            tokenExpiresAt: true,
-            lastSyncedAt: true,
+  const accounts = workspace
+    ? await prisma.socialAccount.findMany({
+        where: { workspaceId: workspace.id },
+        orderBy: [{ client: { name: "asc" } }, { platform: "asc" }, { name: "asc" }],
+        select: {
+          id: true,
+          clientId: true,
+          platform: true,
+          externalId: true,
+          name: true,
+          username: true,
+          profileUrl: true,
+          status: true,
+          tokenExpiresAt: true,
+          lastSyncedAt: true,
+          client: { select: { id: true, name: true } },
+          _count: {
+            select: {
+              destinations: true,
+              comments: true,
+              accountInsights: true,
+              postInsights: true,
+            },
           },
-        })
-      : [];
+        },
+      })
+    : [];
 
   const adAccounts = workspace
     ? await prisma.adAccount.findMany({
@@ -99,7 +142,26 @@ export default async function AccountsPage({
       })
     : [];
 
-  const timezone = client?.timezone ?? workspace?.timezone ?? "Asia/Dhaka";
+  // Assignment picker: latest unexpired staged connection for this
+  // workspace (survives refresh; expires after 30 minutes).
+  const pending =
+    workspace && canManage
+      ? await prisma.pendingMetaConnection.findFirst({
+          where: { workspaceId: workspace.id, expiresAt: { gt: new Date() } },
+          orderBy: { createdAt: "desc" },
+        })
+      : null;
+  const pendingAccounts = (pending?.accounts ?? []) as unknown as PendingAccount[];
+  const existingByKey = new Map(
+    accounts.map((a) => [`${a.platform}:${a.externalId}`, a]),
+  );
+
+  const accountsByClient = new Map<string, typeof accounts>();
+  for (const account of accounts) {
+    const list = accountsByClient.get(account.clientId) ?? [];
+    list.push(account);
+    accountsByClient.set(account.clientId, list);
+  }
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -107,9 +169,9 @@ export default async function AccountsPage({
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Accounts</h1>
           <p className="mt-1 text-sm text-slate-600">
-            {client
-              ? `Facebook Pages and Instagram accounts for ${client.name} — অ্যাকাউন্ট সংযুক্ত করুন।`
-              : "Select a client to connect its Facebook and Instagram accounts."}
+            Every Facebook Page, Instagram and ad account in this workspace,
+            grouped by client/brand. Disconnect or delete here only removes
+            SocialsHub&apos;s connection — nothing is ever deleted on Meta.
           </p>
         </div>
         {canManage && client ? (
@@ -119,36 +181,14 @@ export default async function AccountsPage({
         ) : null}
       </div>
 
-      {params.success ? (
-        <p className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
-          Connected {params.success} account{params.success === "1" ? "" : "s"} from Meta. 🎉
-        </p>
-      ) : null}
-      {params.skipped ? (
-        <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
-          {params.skipped} new account{params.skipped === "1" ? " was" : "s were"} not
-          added — your plan&apos;s connected-accounts limit is full. Upgrade on the
-          Billing page, then reconnect to add the rest.
-        </p>
-      ) : null}
-      {params.disconnected ? (
-        <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700" role="status">
-          Account disconnected and its token removed.
-        </p>
-      ) : null}
       {params.msg ? (
         <p className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
           {params.msg}
         </p>
       ) : null}
-      {params.error && !ERROR_MESSAGES[params.error] ? (
+      {params.error ? (
         <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
-          {params.error}
-        </p>
-      ) : null}
-      {params.error && ERROR_MESSAGES[params.error] ? (
-        <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
-          {ERROR_MESSAGES[params.error]}
+          {ERROR_MESSAGES[params.error] ?? params.error}
         </p>
       ) : null}
 
@@ -171,99 +211,247 @@ export default async function AccountsPage({
               and add the <strong>Facebook Login</strong> product.
             </li>
             <li>
-              In Facebook Login settings, add this Valid OAuth Redirect URI:{" "}
+              In Facebook Login settings, add your Valid OAuth Redirect URI:{" "}
               <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">
-                http://localhost:3000/api/meta/callback
-              </code>{" "}
-              (use your real domain in production).
+                https://socialshub.vercel.app/api/meta/callback
+              </code>
             </li>
             <li>
-              Copy the App ID and App Secret into <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">.env</code> as{" "}
+              Copy the App ID and App Secret into Vercel env vars as{" "}
               <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">META_APP_ID</code>,{" "}
               <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">META_APP_SECRET</code>,{" "}
-              <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">META_REDIRECT_URI</code>.
+              <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">META_REDIRECT_URI</code>{" "}
+              — never paste secrets in chat.
             </li>
             <li>
-              Generate a token encryption key:{" "}
-              <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">openssl rand -base64 32</code>{" "}
-              and set it as <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">TOKEN_ENCRYPTION_KEY</code>.
+              Set <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">TOKEN_ENCRYPTION_KEY</code>{" "}
+              (44-character base64) in Vercel too.
             </li>
-            <li>Restart the server, then click Connect Meta.</li>
+            <li>Redeploy, then click Connect Meta.</li>
           </ol>
+        </Card>
+      ) : null}
+
+      {pending && pendingAccounts.length > 0 ? (
+        <Card className="border-brand-300 ring-1 ring-brand-100">
+          <h2 className="text-base font-semibold text-slate-900">
+            Assign discovered accounts
+          </h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Meta found {pendingAccounts.length} account
+            {pendingAccounts.length === 1 ? "" : "s"}. Choose which client/brand
+            each belongs to — or &quot;Don&apos;t connect&quot;. Nothing is
+            connected until you confirm. This session expires{" "}
+            {formatDate(pending.expiresAt, timezone)}.
+          </p>
+          <form action={confirmPendingConnection} className="mt-4 space-y-3">
+            <input type="hidden" name="pendingId" value={pending.id} />
+            {pendingAccounts.map((account, index) => {
+              const existing = existingByKey.get(
+                `${account.platform}:${account.externalId}`,
+              );
+              return (
+                <div
+                  key={`${account.platform}:${account.externalId}`}
+                  className="flex flex-col gap-3 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center"
+                >
+                  <PlatformIcon platform={account.platform} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-slate-900">
+                      {account.name}{" "}
+                      <span className="font-normal capitalize text-slate-500">
+                        · {account.platform}
+                        {account.username ? ` · @${account.username}` : ""}
+                      </span>
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {existing
+                        ? `Already connected under ${existing.client.name} — confirming refreshes its token${existing.clientId ? " (change the dropdown to move it)" : ""}.`
+                        : "New account."}
+                    </p>
+                  </div>
+                  <select
+                    name={`assign_${index}`}
+                    defaultValue={existing?.clientId ?? pending.defaultClientId}
+                    aria-label={`Assign ${account.name} to a client`}
+                    className={selectClass}
+                  >
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                    <option value={SKIP_ASSIGNMENT}>Don&apos;t connect</option>
+                  </select>
+                </div>
+              );
+            })}
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button type="submit">Confirm assignments</Button>
+            </div>
+          </form>
+          <form action={cancelPendingConnection} className="mt-2">
+            <input type="hidden" name="pendingId" value={pending.id} />
+            <Button type="submit" variant="secondary">
+              Cancel — connect nothing
+            </Button>
+          </form>
         </Card>
       ) : null}
 
       <Card>
         <h2 className="text-base font-semibold text-slate-900">
-          Connected accounts{client ? ` — ${client.name}` : ""}
+          Connected accounts by client
         </h2>
         {accounts.length === 0 ? (
           <p className="mt-3 text-sm text-slate-600">
-            No accounts connected yet for this client. Click{" "}
-            <strong>Connect Meta</strong> to link its Facebook Page and Instagram
-            Business account.
+            No accounts connected yet. Select a client, click{" "}
+            <strong>Connect Meta</strong>, then assign each discovered Page /
+            Instagram account to its brand.
           </p>
         ) : (
-          <ul className="mt-4 divide-y divide-slate-100">
-            {accounts.map((account) => (
-              <li key={account.id} className="flex flex-wrap items-center gap-3 py-3">
-                <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-white ${
-                    account.platform === "facebook" ? "bg-blue-600" : "bg-pink-600"
-                  }`}
-                  aria-hidden
-                >
-                  {account.platform === "facebook" ? "f" : "◎"}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-slate-900">
-                    {account.profileUrl ? (
-                      <a
-                        href={account.profileUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hover:underline"
-                      >
-                        {account.name}
-                      </a>
-                    ) : (
-                      account.name
-                    )}{" "}
-                    <span className="font-normal capitalize text-slate-500">
-                      · {account.platform}
-                      {account.username ? ` · @${account.username}` : ""}
-                    </span>
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Token expiry: {formatDate(account.tokenExpiresAt, timezone)} ·
-                    Last synced: {formatDate(account.lastSyncedAt, timezone)}
-                  </p>
-                </div>
-                <StatusBadge status={account.status} />
-                {canManage && account.status !== "disconnected" ? (
-                  <form action={disconnectSocialAccount}>
-                    <input type="hidden" name="accountId" value={account.id} />
-                    <Button type="submit" variant="secondary">
-                      Disconnect
-                    </Button>
-                  </form>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+          clients
+            .filter((c) => (accountsByClient.get(c.id) ?? []).length > 0)
+            .map((c) => (
+              <div key={c.id} className="mt-5">
+                <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">
+                  {c.name}
+                  {client?.id === c.id ? " · active" : ""}
+                </h3>
+                <ul className="mt-2 divide-y divide-slate-100">
+                  {(accountsByClient.get(c.id) ?? []).map((account) => {
+                    const decision = deleteDecision(account._count);
+                    return (
+                      <li key={account.id} className="py-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <PlatformIcon platform={account.platform} />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-slate-900">
+                              {account.profileUrl ? (
+                                <a
+                                  href={account.profileUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="hover:underline"
+                                >
+                                  {account.name}
+                                </a>
+                              ) : (
+                                account.name
+                              )}{" "}
+                              <span className="font-normal capitalize text-slate-500">
+                                · {account.platform}
+                                {account.username ? ` · @${account.username}` : ""}
+                              </span>
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              Token expiry: {formatDate(account.tokenExpiresAt, timezone)} ·
+                              Last synced: {formatDate(account.lastSyncedAt, timezone)}
+                            </p>
+                          </div>
+                          <HealthBadge
+                            status={account.status}
+                            tokenExpiresAt={account.tokenExpiresAt}
+                          />
+                        </div>
+
+                        {canManage ? (
+                          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                            <a href={`/api/meta/connect?accountId=${account.id}`}>
+                              <Button type="button" variant="secondary" className="w-full sm:w-auto">
+                                Reconnect
+                              </Button>
+                            </a>
+                            {account.status !== "disconnected" ? (
+                              <form action={disconnectSocialAccount}>
+                                <input type="hidden" name="accountId" value={account.id} />
+                                <Button type="submit" variant="secondary" className="w-full sm:w-auto">
+                                  Disconnect
+                                </Button>
+                              </form>
+                            ) : null}
+                            <form
+                              action={moveSocialAccount}
+                              className="flex flex-col gap-2 sm:flex-row sm:items-center"
+                            >
+                              <input type="hidden" name="accountId" value={account.id} />
+                              <select
+                                name="targetClientId"
+                                defaultValue={account.clientId}
+                                aria-label={`Move ${account.name} to a client`}
+                                className={selectClass}
+                              >
+                                {clients.map((target) => (
+                                  <option key={target.id} value={target.id}>
+                                    {target.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <Button type="submit" variant="secondary" className="w-full sm:w-auto">
+                                Move
+                              </Button>
+                            </form>
+                          </div>
+                        ) : null}
+
+                        {canManage ? (
+                          <details className="mt-2">
+                            <summary className="cursor-pointer text-xs font-semibold text-red-700">
+                              Delete permanently from SocialsHub…
+                            </summary>
+                            <div className="mt-2 rounded-xl border border-red-200 bg-red-50 p-3">
+                              {decision.allowed ? (
+                                <form action={deleteSocialAccount} className="space-y-2">
+                                  <input type="hidden" name="accountId" value={account.id} />
+                                  <p className="text-xs leading-relaxed text-red-800">
+                                    This permanently removes the connection and token
+                                    from SocialsHub. It does <strong>not</strong> delete
+                                    the Page/account on Facebook/Instagram. Type{" "}
+                                    <strong>{account.name}</strong> to confirm.
+                                  </p>
+                                  <input
+                                    name="confirmName"
+                                    required
+                                    placeholder={account.name}
+                                    aria-label={`Type ${account.name} to confirm delete`}
+                                    className="w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-sm sm:max-w-xs"
+                                  />
+                                  <div>
+                                    <Button
+                                      type="submit"
+                                      className="bg-red-600 hover:bg-red-700"
+                                    >
+                                      Delete permanently
+                                    </Button>
+                                  </div>
+                                </form>
+                              ) : (
+                                <p className="text-xs leading-relaxed text-red-800">
+                                  {decision.reason} Nothing here ever deletes the
+                                  Page/account on Meta itself.
+                                </p>
+                              )}
+                            </div>
+                          </details>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))
         )}
       </Card>
 
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">Ad accounts (M8)</h2>
+            <h2 className="text-base font-semibold text-slate-900">Ad accounts</h2>
             <p className="mt-1 text-sm text-slate-600">
-              Discovered during Connect Meta (needs{" "}
-              <code>ads_read</code>/<code>ads_management</code> — reconnect once
-              if you connected before M8; public SaaS use needs Meta App
-              Review). Assign each ad account to a client before boosting.
-              Campaigns are always created PAUSED.
+              Discovered during Connect Meta / Reconnect. New ad accounts start{" "}
+              <strong>unassigned</strong> — assign each to a client before
+              boosting, or unassign it here. Campaigns are always created
+              PAUSED; nothing spends without manual activation.
             </p>
           </div>
           {canManage && client ? (
@@ -282,7 +470,7 @@ export default async function AccountsPage({
         ) : (
           <ul className="mt-4 divide-y divide-slate-100">
             {adAccounts.map((adAccount) => (
-              <li key={adAccount.id} className="flex flex-wrap items-center gap-3 py-3">
+              <li key={adAccount.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:flex-wrap sm:items-center">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold text-slate-900">
                     {adAccount.name}{" "}
@@ -298,8 +486,8 @@ export default async function AccountsPage({
                     Assigned to: {adAccount.client?.name ?? "— unassigned —"}
                   </p>
                 </div>
-                {canManage && client && workspace ? (
-                  <form action={assignAdAccountAction} className="flex items-center gap-2">
+                {canManage && client ? (
+                  <form action={assignAdAccountAction} className="flex flex-col gap-2 sm:flex-row sm:items-center">
                     <input type="hidden" name="clientId" value={client.id} />
                     <input type="hidden" name="adAccountId" value={adAccount.id} />
                     <input type="hidden" name="returnTo" value="/dashboard/accounts" />
@@ -307,16 +495,16 @@ export default async function AccountsPage({
                       name="targetClientId"
                       defaultValue={adAccount.clientId ?? ""}
                       aria-label={`Assign ${adAccount.name} to a client`}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      className={selectClass}
                     >
                       <option value="">Unassigned</option>
-                      {workspace.clients.map((c) => (
+                      {clients.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}
                         </option>
                       ))}
                     </select>
-                    <Button type="submit" variant="secondary">Assign</Button>
+                    <Button type="submit" variant="secondary">Save</Button>
                   </form>
                 ) : null}
               </li>
