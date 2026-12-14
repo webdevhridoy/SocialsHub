@@ -10,16 +10,19 @@ import {
   type PendingAccount,
 } from "@/lib/account-manager";
 import { prisma } from "@/lib/db";
+import { subscribePageWebhooksBestEffort } from "@/lib/meta-webhook-subscribe";
 import { MANAGER_ROLES, requireUser, requireWorkspaceMember } from "@/lib/tenant";
 import { checkWorkspaceLimit } from "@/lib/usage";
 
 /**
  * Account-manager actions: disconnect, permanent delete (history-guarded),
- * move between clients, and confirming/cancelling the post-discovery
- * assignment picker. Every action re-checks membership + manager role
- * server-side and writes a JobLog audit entry. Nothing here ever touches
- * Meta itself — disconnect/delete only affect SocialsHub's stored
- * connection and token.
+ * move between clients, confirming/cancelling the post-discovery
+ * assignment picker, and enabling comment webhooks for a Page. Every
+ * action re-checks membership + manager role server-side and writes a
+ * JobLog audit entry. Disconnect/delete only affect SocialsHub's stored
+ * connection and token; the one Meta call made here is subscribing a
+ * Page to this app's webhooks (POST /{page-id}/subscribed_apps), without
+ * which Meta never delivers that Page's comment events.
  */
 
 function back(params: Record<string, string>): never {
@@ -52,6 +55,43 @@ async function loadManagedAccount(userId: string, accountId: string) {
   if (!account) back({ error: "Account not found in your workspaces." });
   await requireWorkspaceMember(userId, account.workspaceId, MANAGER_ROLES);
   return account;
+}
+
+/**
+ * Enable comment webhooks for an already-connected Facebook Page
+ * (Pages connected before auto-subscribe existed, or a retry after a
+ * failed auto-subscribe). Instagram has no per-account equivalent call
+ * with the stored token — its `comments` field is subscribed at app
+ * level in the Meta app dashboard — so this is Facebook-only.
+ */
+export async function enableCommentWebhooks(formData: FormData) {
+  const user = await requireUser();
+  const account = await loadManagedAccount(
+    user.id,
+    String(formData.get("accountId") ?? ""),
+  );
+  if (account.platform !== "facebook") {
+    back({
+      error:
+        "Instagram comment webhooks are enabled at app level (Instagram `comments` field in the Meta app dashboard) — there is no per-account switch. Facebook Pages use this button.",
+    });
+  }
+  if (account.status === "disconnected" || !account.accessTokenEncrypted) {
+    back({
+      error: `"${account.name}" is disconnected — Reconnect it first, then enable comment webhooks.`,
+    });
+  }
+
+  const result = await subscribePageWebhooksBestEffort(account);
+  revalidatePath("/dashboard/accounts");
+  if (result.ok) {
+    back({
+      msg: `Comment webhooks enabled for "${account.name}" — Meta will now deliver its Page comment events to SocialsHub (once the app-level Page feed field is subscribed in the Meta app dashboard).`,
+    });
+  }
+  back({
+    error: `Could not enable comment webhooks for "${account.name}": ${result.error} If this mentions a missing permission, Reconnect the Page to grant it, then try again.`,
+  });
 }
 
 /** Disconnect: token removed, history kept, row stays for reconnect. */
@@ -284,6 +324,9 @@ export async function confirmPendingConnection(formData: FormData) {
   const now = new Date();
   let firstFacebookAccountId: string | null = null;
   const savedNames: string[] = [];
+  const savedFacebookPages: Parameters<
+    typeof subscribePageWebhooksBestEffort
+  >[0][] = [];
   for (const { index, clientId } of validated.assignments) {
     const account = pendingAccounts[index];
     const data = {
@@ -314,11 +357,32 @@ export async function confirmPendingConnection(formData: FormData) {
       },
       update: data,
     });
-    if (account.platform === "facebook" && !firstFacebookAccountId) {
-      firstFacebookAccountId = saved.id;
+    if (account.platform === "facebook") {
+      if (!firstFacebookAccountId) firstFacebookAccountId = saved.id;
+      savedFacebookPages.push({
+        id: saved.id,
+        workspaceId: pending.workspaceId,
+        clientId,
+        name: account.name,
+        externalId: account.externalId,
+        accessTokenEncrypted: account.accessTokenEncrypted,
+      });
     }
     savedNames.push(account.name);
   }
+
+  // Subscribe each connected Page to comment webhooks — without this
+  // per-Page call Meta never delivers its events. Best-effort: a
+  // failure never fails the connection; the Accounts page button
+  // ("Enable comment webhooks") retries it.
+  const webhookOutcomes = await Promise.all(
+    savedFacebookPages.map(async (page) => ({
+      name: page.name,
+      ...(await subscribePageWebhooksBestEffort(page)),
+    })),
+  );
+  const webhookOk = webhookOutcomes.filter((o) => o.ok).map((o) => o.name);
+  const webhookFailed = webhookOutcomes.filter((o) => !o.ok);
 
   // Link still-unlinked ad accounts to a connected Facebook account so
   // the Ads page has a token to work with. Client assignment of ad
@@ -340,10 +404,20 @@ export async function confirmPendingConnection(formData: FormData) {
   );
 
   revalidatePath("/dashboard/accounts");
+  const webhookNote =
+    webhookOk.length > 0
+      ? ` Comment webhooks enabled for: ${webhookOk.join(", ")}.`
+      : "";
+  const webhookFailNote =
+    webhookFailed.length > 0
+      ? ` ⚠️ Comment webhooks could not be enabled for ${webhookFailed
+          .map((o) => `"${o.name}" (${o.error})`)
+          .join(", ")} — use "Enable comment webhooks" next to the Page below to retry.`
+      : "";
   back({
     msg:
       savedNames.length > 0
-        ? `Connected ${savedNames.length} account(s): ${savedNames.join(", ")}.${validated.skipped ? ` Skipped ${validated.skipped}.` : ""} Assign ad accounts to clients below.`
+        ? `Connected ${savedNames.length} account(s): ${savedNames.join(", ")}.${validated.skipped ? ` Skipped ${validated.skipped}.` : ""}${webhookNote}${webhookFailNote} Assign ad accounts to clients below.`
         : "No accounts connected — everything was set to \"Don't connect\".",
   });
 }
