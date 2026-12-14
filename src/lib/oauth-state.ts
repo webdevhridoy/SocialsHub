@@ -11,6 +11,8 @@ export interface OAuthStatePayload {
   userId: string;
   workspaceId: string;
   clientId: string;
+  /** Set for per-account Reconnect: callback updates only this account. */
+  reconnectAccountId?: string;
   nonce: string;
   /** Unix seconds. */
   exp: number;
@@ -32,6 +34,7 @@ export function createOAuthState(input: {
   userId: string;
   workspaceId: string;
   clientId: string;
+  reconnectAccountId?: string;
 }): string {
   const payload: OAuthStatePayload = {
     ...input,
