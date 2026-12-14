@@ -38,12 +38,22 @@ const DIALOG_BASE = `https://www.facebook.com/${META_GRAPH_VERSION}/dialog/oauth
  * connected before each milestone must
  * reconnect once to grant the new scopes (the affected actions fail
  * with a clear permission message until then).
+ * pages_read_user_content (read Page comments) and
+ * pages_manage_metadata (subscribe Pages to webhooks) were added
+ * before the first live connect so no reconnect is needed for them.
+ * business_management lets discovery also list Pages owned by a
+ * business portfolio (owned_pages/client_pages) — /me/accounts alone
+ * misses those (found live 2026-12-14: a business-owned Page granted
+ * in OAuth never appeared in the picker). Accounts connected before
+ * this scope must reconnect once to grant it.
  */
 export const META_SCOPES = [
   "pages_show_list",
   "pages_read_engagement",
+  "pages_read_user_content",
   "pages_manage_posts",
   "pages_manage_engagement",
+  "pages_manage_metadata",
   "instagram_basic",
   "instagram_content_publish",
   "instagram_manage_comments",
@@ -51,6 +61,7 @@ export const META_SCOPES = [
   "instagram_manage_insights",
   "ads_read",
   "ads_management",
+  "business_management",
 ] as const;
 
 export class MetaApiError extends Error {
@@ -69,6 +80,18 @@ function env(name: string): string | null {
 
 export function isMetaConfigured(): boolean {
   return Boolean(env("META_APP_ID") && env("META_APP_SECRET") && env("META_REDIRECT_URI"));
+}
+
+/** Presence only — never returns or logs the values. */
+export function metaConfigStatus(): Record<
+  "META_APP_ID" | "META_APP_SECRET" | "META_REDIRECT_URI",
+  boolean
+> {
+  return {
+    META_APP_ID: Boolean(env("META_APP_ID")),
+    META_APP_SECRET: Boolean(env("META_APP_SECRET")),
+    META_REDIRECT_URI: Boolean(env("META_REDIRECT_URI")),
+  };
 }
 
 function requireConfig() {
@@ -129,6 +152,40 @@ interface PagesResponse {
   paging?: { next?: string };
 }
 
+interface BusinessesResponse {
+  data?: Array<{ id: string; name?: string }>;
+  paging?: { next?: string };
+}
+
+type GraphPage = NonNullable<PagesResponse["data"]>[number];
+
+const PAGE_FIELDS =
+  "id,name,access_token,instagram_business_account{id,username,profile_picture_url}";
+
+/** Follow paging.next for a Graph edge, collecting every item. */
+async function graphGetAll<T>(
+  path: string,
+  params: Record<string, string>,
+): Promise<T[]> {
+  const items: T[] = [];
+  let nextPath: string | null = path;
+  let nextParams = params;
+  while (nextPath) {
+    const page: { data?: T[]; paging?: { next?: string } } =
+      await graphGet<{ data?: T[]; paging?: { next?: string } }>(
+      nextPath,
+      nextParams,
+    );
+    items.push(...(page.data ?? []));
+    const next = page.paging?.next;
+    if (!next) break;
+    const nextUrl = new URL(next);
+    nextPath = nextUrl.pathname.replace(`/${META_GRAPH_VERSION}`, "");
+    nextParams = Object.fromEntries(nextUrl.searchParams.entries());
+  }
+  return items;
+}
+
 export const metaProvider: SocialProvider = {
   id: "meta",
 
@@ -169,26 +226,27 @@ export const metaProvider: SocialProvider = {
 
   async listAccounts(userToken: OAuthToken): Promise<DiscoveredAccount[]> {
     const accounts: DiscoveredAccount[] = [];
+    const seen = new Set<string>();
     // Page tokens derived from a long-lived user token do not expire;
     // if Meta ever reports a user-token expiry we surface it as a hint.
     const tokenExpiresAt =
       userToken.expiresIn && userToken.expiresIn > 0
         ? new Date(Date.now() + userToken.expiresIn * 1000)
         : null;
-
-    let path: string | null = "/me/accounts";
-    let params: Record<string, string> = {
-      fields:
-        "id,name,access_token,instagram_business_account{id,username,profile_picture_url}",
-      limit: "100",
-      access_token: userToken.accessToken,
+    const capabilities = {
+      publishPosts: true,
+      publishReels: true,
+      readEngagement: true,
+      comments: true, // M6 pages_manage_engagement
+      insights: true, // M7 read_insights / instagram_manage_insights
+      ads: true, // M8 ads_read / ads_management
     };
 
-    // Follow paging.next for users managing many Pages (agency case).
-    while (path) {
-      const page: PagesResponse = await graphGet<PagesResponse>(path, params);
-      for (const fbPage of page.data ?? []) {
-        if (!fbPage.access_token) continue; // no Page token => cannot manage it
+    const addPage = (fbPage: GraphPage) => {
+      if (!fbPage.access_token) return; // no Page token => cannot manage it
+      const pageKey = `facebook:${fbPage.id}`;
+      if (!seen.has(pageKey)) {
+        seen.add(pageKey);
         accounts.push({
           platform: "facebook",
           externalId: fbPage.id,
@@ -198,46 +256,88 @@ export const metaProvider: SocialProvider = {
           accessToken: fbPage.access_token,
           tokenExpiresAt,
           scopes: [...META_SCOPES],
-          capabilities: {
-            publishPosts: true,
-            publishReels: true,
-            readEngagement: true,
-            comments: true, // M6 pages_manage_engagement
-            insights: true, // M7 read_insights / instagram_manage_insights
-            ads: true, // M8 ads_read / ads_management
-          },
+          capabilities,
         });
-        const ig = fbPage.instagram_business_account;
-        if (ig) {
-          accounts.push({
-            platform: "instagram",
-            externalId: ig.id,
-            name: ig.username ? `@${ig.username}` : fbPage.name,
-            username: ig.username ?? null,
-            profileUrl: ig.username
-              ? `https://www.instagram.com/${ig.username}`
-              : null,
-            // IG Graph API calls use the linked Page's token (see header).
-            accessToken: fbPage.access_token,
-            tokenExpiresAt,
-            scopes: [...META_SCOPES],
-            capabilities: {
-              publishPosts: true,
-              publishReels: true,
-              readEngagement: true,
-              comments: true, // M6 instagram_manage_comments
-              insights: true, // M7 read_insights / instagram_manage_insights
-              ads: true, // M8 ads_read / ads_management
-            },
-          });
+      }
+      const ig = fbPage.instagram_business_account;
+      if (ig && !seen.has(`instagram:${ig.id}`)) {
+        seen.add(`instagram:${ig.id}`);
+        accounts.push({
+          platform: "instagram",
+          externalId: ig.id,
+          name: ig.username ? `@${ig.username}` : fbPage.name,
+          username: ig.username ?? null,
+          profileUrl: ig.username
+            ? `https://www.instagram.com/${ig.username}`
+            : null,
+          // IG Graph API calls use the linked Page's token (see header).
+          accessToken: fbPage.access_token,
+          tokenExpiresAt,
+          scopes: [...META_SCOPES],
+          capabilities,
+        });
+      }
+    };
+
+    // Business-owned Pages sometimes come back without a Page token on
+    // the edge; fetching the Page node directly with the user token
+    // returns one when the user has Page tasks. Best-effort only.
+    const addPageWithTokenFallback = async (fbPage: GraphPage) => {
+      if (fbPage.access_token || seen.has(`facebook:${fbPage.id}`)) {
+        addPage(fbPage);
+        return;
+      }
+      try {
+        const full = await graphGet<GraphPage>(`/${fbPage.id}`, {
+          fields: PAGE_FIELDS,
+          access_token: userToken.accessToken,
+        });
+        addPage({ ...fbPage, ...full });
+      } catch {
+        // No token obtainable — skip this Page, keep discovering others.
+      }
+    };
+
+    // 1) Pages the user manages personally.
+    const personalPages = await graphGetAll<GraphPage>("/me/accounts", {
+      fields: PAGE_FIELDS,
+      limit: "100",
+      access_token: userToken.accessToken,
+    });
+    for (const fbPage of personalPages) await addPageWithTokenFallback(fbPage);
+
+    // 2) Pages owned by / shared with business portfolios the user can
+    // access. /me/accounts misses business-owned Pages even when the
+    // user granted them in OAuth. Fault-tolerant: any failure here
+    // (missing business_management on an older token, no businesses,
+    // one bad portfolio) must not break personal discovery above.
+    try {
+      const businesses = await graphGetAll<{ id: string }>("/me/businesses", {
+        fields: "id,name",
+        limit: "100",
+        access_token: userToken.accessToken,
+      });
+      for (const business of businesses) {
+        for (const edge of ["owned_pages", "client_pages"]) {
+          try {
+            const pages = await graphGetAll<GraphPage>(
+              `/${business.id}/${edge}`,
+              {
+                fields: PAGE_FIELDS,
+                limit: "100",
+                access_token: userToken.accessToken,
+              },
+            );
+            for (const fbPage of pages) await addPageWithTokenFallback(fbPage);
+          } catch {
+            // Skip this edge/portfolio; others may still succeed.
+          }
         }
       }
-      const next = page.paging?.next;
-      if (!next) break;
-      const nextUrl = new URL(next);
-      path = nextUrl.pathname.replace(`/${META_GRAPH_VERSION}`, "");
-      params = Object.fromEntries(nextUrl.searchParams.entries());
+    } catch {
+      // No business access on this token — personal Pages still count.
     }
+
     return accounts;
   },
 

@@ -5,6 +5,7 @@ import {
   accountHealth,
   deleteConfirmationMatches,
   deleteDecision,
+  suggestedClientId,
   validateAssignments,
 } from "./account-manager";
 
@@ -85,4 +86,17 @@ test("deleteConfirmationMatches is trim/case-insensitive but exact", () => {
   assert.equal(deleteConfirmationMatches("krishi bazar", "Krishi Bazar"), true);
   assert.equal(deleteConfirmationMatches("Krishi", "Krishi Bazar"), false);
   assert.equal(deleteConfirmationMatches("", "Krishi Bazar"), false);
+});
+
+test("suggestedClientId matches brand names in Page/IG names", () => {
+  const clients = [
+    { id: "krishi", name: "Krishi Bazar" },
+    { id: "turf", name: "TurfFlow" },
+    { id: "raifa", name: "Raifa's Mart" },
+  ];
+  assert.equal(suggestedClientId("Krishi Bazar - কৃষিবাজার", null, clients), "krishi");
+  assert.equal(suggestedClientId("@krishibazar.si", "krishibazar.si", clients), "krishi");
+  assert.equal(suggestedClientId("TurfFlow", null, clients), "turf");
+  assert.equal(suggestedClientId("Raifa's Mart", null, clients), "raifa");
+  assert.equal(suggestedClientId("Some Other Page", null, clients), null);
 });
