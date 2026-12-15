@@ -5,5 +5,22 @@
 @tailwind utilities;
 
 body {
-  @apply overflow-x-clip bg-slate-50 text-slate-900 antialiased;
+  @apply overflow-x-clip bg-[#eef2f7] text-slate-900 antialiased;
+}
+
+::selection {
+  @apply bg-brand-100 text-brand-900;
+}
+
+/* Slim, unobtrusive scrollbars for sidebar / panels */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(203 213 225) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-slate-300;
 }

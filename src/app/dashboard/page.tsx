@@ -7,7 +7,7 @@ import {
   formatDateTimeInTimeZone,
   weekDateKeys,
 } from "@/lib/time";
-import { Card } from "@/components/ui/primitives";
+import { Badge, Card, PageHeader, PlatformBadge, StatCard } from "@/components/ui/primitives";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,7 @@ export default async function DashboardPage() {
   if (!workspace) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-bold">Dashboard</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight">Dashboard</h1>
         <Card>
           <p className="text-sm text-slate-600">
             You are not a member of any workspace yet. Ask a workspace owner to invite you,
@@ -88,53 +88,67 @@ export default async function DashboardPage() {
     : [0, 0, 0, 0, 0, [], 0, 0];
 
   const stats = [
-    { label: "Scheduled this week", value: scheduledThisWeek, href: "/dashboard/calendar" },
-    { label: "In review", value: inReview, href: "/dashboard/calendar" },
-    { label: "Published total", value: publishedTotal, href: "/dashboard/calendar?status=published" },
-    { label: "Failed", value: failed, href: "/dashboard/calendar?status=failed" },
-    { label: "Open comments", value: openComments, href: "/dashboard/inbox?status=open" },
-    { label: "Open leads", value: openLeads, href: "/dashboard/inbox?status=open&lead=1" },
-    { label: "Connected accounts", value: connectedAccounts, href: "/dashboard/accounts" },
-    { label: "Clients / brands", value: workspace.clients.length, href: "/dashboard/clients" },
+    { label: "Scheduled this week", value: scheduledThisWeek, href: "/dashboard/calendar", icon: "🗓", accent: "bg-blue-50 text-blue-600" },
+    { label: "In review", value: inReview, href: "/dashboard/calendar", icon: "◐", accent: "bg-amber-50 text-amber-600" },
+    { label: "Published total", value: publishedTotal, href: "/dashboard/calendar?status=published", icon: "▶", accent: "bg-emerald-50 text-emerald-600" },
+    { label: "Failed", value: failed, href: "/dashboard/calendar?status=failed", icon: "!", accent: "bg-red-50 text-red-600" },
+    { label: "Open comments", value: openComments, href: "/dashboard/inbox?status=open", icon: "💬", accent: "bg-purple-50 text-purple-600" },
+    { label: "Open leads", value: openLeads, href: "/dashboard/inbox?status=open&lead=1", icon: "★", accent: "bg-pink-50 text-pink-600" },
+    { label: "Connected accounts", value: connectedAccounts, href: "/dashboard/accounts", icon: "🔗", accent: "bg-sky-50 text-sky-600" },
+    { label: "Clients / brands", value: workspace.clients.length, href: "/dashboard/clients", icon: "👥", accent: "bg-indigo-50 text-indigo-600" },
   ];
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">
-          {workspace.name}
-          {client ? <span className="text-slate-400"> · {client.name}</span> : null}
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Welcome back{user.name ? `, ${user.name}` : ""}. You are signed in as{" "}
-          <span className="font-semibold">{membership?.role}</span> · timezone {timeZone}
-          {client ? ` · queue ${client.queueTimes.join(", ")}` : ""}.
-        </p>
+        <PageHeader
+          title={
+            <>
+              {workspace.name}
+              {client ? <span className="font-semibold text-slate-400"> · {client.name}</span> : null}
+            </>
+          }
+          subtitle={
+            <>
+              Welcome back{user.name ? `, ${user.name}` : ""} · signed in as{" "}
+              <span className="font-semibold text-slate-700">{membership?.role}</span> · {timeZone}
+              {client ? ` · queue ${client.queueTimes.join(", ")}` : ""}
+            </>
+          }
+          actions={
+            <Link
+              href="/dashboard/composer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
+            >
+              + New post
+            </Link>
+          }
+        />
         {client?.tagline && (
-          <p className="mt-2 text-base font-medium text-brand-800" lang="bn">
+          <p className="mt-2 text-base font-medium text-brand-700" lang="bn">
             {client.tagline}
           </p>
         )}
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map((stat) => (
-          <Card key={stat.label}>
-            <p className="text-sm text-slate-500">{stat.label}</p>
-            <p className="mt-1 text-3xl font-extrabold">{stat.value}</p>
-            <Link
-              href={stat.href}
-              className="mt-2 inline-block text-sm font-semibold text-brand-700 hover:underline"
-            >
-              View →
-            </Link>
-          </Card>
+          <Link key={stat.label} href={stat.href} className="block rounded-2xl focus:outline-none focus:ring-2 focus:ring-brand-200">
+            <StatCard
+              label={stat.label}
+              value={stat.value}
+              accent={stat.accent}
+              icon={<span className="text-sm font-bold">{stat.icon}</span>}
+              sub={<span className="font-semibold text-brand-600">View →</span>}
+              className="h-full"
+            />
+          </Link>
         ))}
       </div>
 
       <Card>
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">Next scheduled posts</h2>
+          <h2 className="text-base font-bold tracking-tight">Next scheduled posts</h2>
           <Link
             href="/dashboard/calendar"
             className="text-sm font-semibold text-brand-700 hover:underline"
@@ -161,16 +175,20 @@ export default async function DashboardPage() {
                   >
                     {post.title}
                   </Link>
-                  <p className="text-xs text-slate-500">
-                    {post.destinations
-                      .map(
-                        (d) =>
-                          `${d.socialAccount.platform === "facebook" ? "FB" : "IG"} ${d.socialAccount.name}`,
-                      )
-                      .join(", ") || "No destinations"}
+                  <p className="mt-1 flex flex-wrap items-center gap-1.5">
+                    {post.destinations.length === 0 ? (
+                      <span className="text-xs text-slate-500">No destinations</span>
+                    ) : (
+                      post.destinations.map((d, i) => (
+                        <span key={i} className="inline-flex items-center gap-1.5">
+                          <PlatformBadge platform={d.socialAccount.platform} />
+                          <span className="text-xs text-slate-500">{d.socialAccount.name}</span>
+                        </span>
+                      ))
+                    )}
                   </p>
                 </div>
-                <span className="shrink-0 rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-800">
+                <span className="shrink-0 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 ring-1 ring-inset ring-blue-100">
                   {post.scheduledAt
                     ? formatDateTimeInTimeZone(post.scheduledAt, timeZone)
                     : "—"}
@@ -182,7 +200,7 @@ export default async function DashboardPage() {
       </Card>
 
       <Card>
-        <h2 className="text-lg font-bold">Your clients</h2>
+        <h2 className="text-base font-bold tracking-tight">Your clients</h2>
         {workspace.clients.length === 0 ? (
           <p className="mt-2 text-sm text-slate-600">
             No clients yet.{" "}
@@ -203,13 +221,9 @@ export default async function DashboardPage() {
                     </p>
                   )}
                 </div>
-                <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    c.id === client?.id ? "bg-brand-100 text-brand-800" : "bg-slate-100 text-slate-600"
-                  }`}
-                >
-                  {c.id === client?.id ? "Active" : c.status}
-                </span>
+                <Badge tone={c.id === client?.id ? "green" : "slate"}>
+                  {c.id === client?.id ? "● Active" : c.status}
+                </Badge>
               </li>
             ))}
           </ul>

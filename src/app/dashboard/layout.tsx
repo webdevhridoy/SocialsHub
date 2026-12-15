@@ -22,18 +22,18 @@ export default async function DashboardLayout({ children }: { children: ReactNod
               activeClientId={client?.id ?? null}
             />
           ) : (
-            <p className="text-sm text-slate-400">No workspace yet.</p>
+            <p className="text-sm text-slate-500">No workspace yet.</p>
           )}
           {membership && (
-            <p className="mt-2 px-1 text-xs text-slate-400">
-              Your role: <span className="font-semibold text-slate-200">{membership.role}</span>
+            <p className="mt-2 px-1 text-xs text-slate-500">
+              Your role: <span className="font-semibold text-slate-700">{membership.role}</span>
             </p>
           )}
         </>
       }
       userFooter={
         <>
-          <p className="truncate px-1 text-sm font-medium">{user.name ?? user.email}</p>
+          <p className="truncate px-1 text-sm font-semibold text-slate-800">{user.name ?? user.email}</p>
           <p className="truncate px-1 text-xs text-slate-400">{user.email}</p>
           <form
             action={async () => {
@@ -43,7 +43,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           >
             <button
               type="submit"
-              className="mt-3 w-full rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800"
+              className="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900"
             >
               Log out
             </button>

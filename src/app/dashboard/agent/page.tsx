@@ -46,7 +46,7 @@ export default async function AgentPage({
   if (!client) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-bold">AI Agent</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight">AI Agent</h1>
         <Card>
           <p className="text-sm text-slate-600">
             Add a client first — the agent works one brand at a time.{" "}
@@ -88,7 +88,7 @@ export default async function AgentPage({
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">AI Agent — {client.name}</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight">AI Agent — {client.name}</h1>
         <p className="mt-1 text-sm text-slate-600">
           Plans a week of content, drafts captions and replies. Everything is a
           proposal until a human approves — ads, spend, deletes and DMs are

@@ -61,7 +61,7 @@ export default async function InboxPage({
   if (!client) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-bold">Inbox</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight">Inbox</h1>
         <Card>
           <p className="text-sm text-slate-600">
             Add a client first — the inbox shows one brand at a time.{" "}
@@ -173,7 +173,7 @@ export default async function InboxPage({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Inbox · {client.name}</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight">Inbox · {client.name}</h1>
           <p className="mt-1 text-sm text-slate-600">
             {openCount} open · {leadCount} open lead{leadCount === 1 ? "" : "s"} ·{" "}
             {accounts.length} connected account{accounts.length === 1 ? "" : "s"} · times in{" "}

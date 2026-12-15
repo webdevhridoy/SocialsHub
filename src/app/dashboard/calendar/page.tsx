@@ -67,7 +67,7 @@ export default async function CalendarPage({
   if (!client) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-bold">Calendar</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight">Calendar</h1>
         <Card>
           <p className="text-sm text-slate-600">
             Add a client first — the calendar shows one brand at a time.{" "}
@@ -160,13 +160,13 @@ export default async function CalendarPage({
     return `/dashboard/calendar?${search.toString()}`;
   };
   const navLink =
-    "rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100";
+    "rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-card transition hover:bg-slate-50";
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Calendar · {client.name}</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight">Calendar · {client.name}</h1>
           <p className="mt-1 text-sm text-slate-600">
             {heading} · {timeZone} · queue {client.queueTimes.join(", ")}
           </p>
@@ -212,8 +212,8 @@ export default async function CalendarPage({
               return (
                 <div
                   key={cell.dateKey}
-                  className={`min-h-24 rounded-lg border p-1.5 ${
-                    cell.dateKey === todayKey ? "border-brand-400 bg-brand-50/50" : "border-slate-100"
+                  className={`min-h-24 rounded-xl border bg-white p-1.5 shadow-card ${
+                    cell.dateKey === todayKey ? "border-brand-400 bg-brand-50/60 ring-1 ring-brand-100" : "border-slate-200/80"
                   } ${cell.inMonth ? "" : "opacity-45"}`}
                 >
                   <p className="text-xs font-bold text-slate-600">{cell.day}</p>
@@ -223,7 +223,7 @@ export default async function CalendarPage({
                         key={post.id}
                         href={`/dashboard/composer?postId=${post.id}`}
                         title={`${post.title} (${post.status})`}
-                        className={`block truncate rounded px-1.5 py-1 text-xs font-medium hover:underline ${STATUS_STYLES[post.status] ?? "bg-slate-100 text-slate-700"}`}
+                        className={`block truncate rounded-lg px-1.5 py-1 text-xs font-medium hover:underline ${STATUS_STYLES[post.status] ?? "bg-slate-100 text-slate-700"}`}
                       >
                         {post.scheduledAt ? formatTimeInTimeZone(post.scheduledAt, timeZone) : ""}{" "}
                         {post.destinations

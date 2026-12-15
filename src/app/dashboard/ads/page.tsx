@@ -53,7 +53,7 @@ export default async function AdsPage({
   if (!client) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-bold">Ads</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight">Ads</h1>
         <Card>
           <p className="text-sm text-slate-600">
             Add a client first — ads are managed one brand at a time.{" "}
@@ -105,7 +105,7 @@ export default async function AdsPage({
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Ads — {client.name}</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight">Ads — {client.name}</h1>
           <p className="text-sm text-slate-600">
             Boost published posts. Every campaign is created <strong>PAUSED</strong>{" "}
             and spends ৳0 until an owner/admin activates it with budget confirmation.

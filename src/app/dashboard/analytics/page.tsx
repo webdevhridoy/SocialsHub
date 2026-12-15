@@ -15,7 +15,7 @@ import {
   syncInsightsAction,
 } from "@/lib/actions/analytics-actions";
 import { formatDateTimeInTimeZone } from "@/lib/time";
-import { Button, Card, FieldError } from "@/components/ui/primitives";
+import { Button, Card, FieldError, PageHeader, PlatformBadge, StatCard } from "@/components/ui/primitives";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +43,7 @@ export default async function AnalyticsPage({
   if (!client) {
     return (
       <div className="space-y-4">
-        <h1 className="text-2xl font-bold">Analytics</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight">Analytics</h1>
         <Card>
           <p className="text-sm text-slate-600">
             Add a client first — analytics shows one brand at a time.{" "}
@@ -99,20 +99,17 @@ export default async function AnalyticsPage({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Analytics — {client.name}</h1>
-          <p className="text-sm text-slate-600">
-            {data.startKey} to {data.todayKey} ({timeZone}) · compared with the previous{" "}
-            {rangeDays} days.
-          </p>
-        </div>
+        <PageHeader
+          title={`Content Analytics — ${client.name}`}
+          subtitle={`${data.startKey} to ${data.todayKey} (${timeZone}) · compared with the previous ${rangeDays} days.`}
+        />
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-slate-300 bg-white p-1">
+          <div className="flex rounded-xl border border-slate-200 bg-white p-1 shadow-card">
             {RANGES.map((range) => (
               <Link
                 key={range}
                 href={`/dashboard/analytics?range=${range}`}
-                className={`rounded-md px-3 py-1 text-sm font-semibold ${
+                className={`rounded-lg px-3 py-1 text-sm font-semibold transition ${
                   range === rangeDays
                     ? "bg-brand-600 text-white"
                     : "text-slate-600 hover:bg-slate-100"
@@ -134,7 +131,7 @@ export default async function AnalyticsPage({
 
       <FieldError message={params.error} />
       {params.msg ? (
-        <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{params.msg}</p>
+        <p className="rounded-2xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{params.msg}</p>
       ) : null}
 
       {data.accounts.length === 0 ? (
@@ -161,49 +158,48 @@ export default async function AnalyticsPage({
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {kpiCards.map((card) => (
-          <Card key={card.label}>
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              {card.label}
-            </p>
-            <p className="mt-1 text-2xl font-bold">
-              {(card.format ?? formatNumber)(card.kpi.value)}
-            </p>
-            <p
-              className={`text-sm ${
-                card.kpi.deltaPct === null
-                  ? "text-slate-400"
-                  : card.kpi.deltaPct >= 0
-                    ? "text-emerald-600"
-                    : "text-red-600"
-              }`}
-            >
-              {card.kpi.deltaPct === null
-                ? "vs previous: —"
-                : `${formatDelta(card.kpi.deltaPct)} vs previous ${rangeDays}d`}
-            </p>
-          </Card>
+          <StatCard
+            key={card.label}
+            label={card.label}
+            value={(card.format ?? formatNumber)(card.kpi.value)}
+            sub={
+              <span
+                className={
+                  card.kpi.deltaPct === null
+                    ? "text-slate-400"
+                    : card.kpi.deltaPct >= 0
+                      ? "font-semibold text-emerald-600"
+                      : "font-semibold text-red-600"
+                }
+              >
+                {card.kpi.deltaPct === null
+                  ? "vs previous: —"
+                  : `${formatDelta(card.kpi.deltaPct)} vs previous ${rangeDays}d`}
+              </span>
+            }
+          />
         ))}
       </div>
 
       <Card>
-        <h2 className="mb-3 font-semibold">Daily reach &amp; engagement</h2>
+        <h2 className="mb-3 text-base font-bold tracking-tight">Daily reach &amp; engagement</h2>
         <TrendChart series={data.series} />
         <p className="mt-2 text-xs text-slate-500">
-          Green bars: reach · dark line: engaged users. Missing days show as zero until
+          Blue bars: reach · dark line: engaged users. Missing days show as zero until
           insights are synced.
         </p>
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
-          <h2 className="mb-3 font-semibold">Platform split</h2>
+          <h2 className="mb-3 text-base font-bold tracking-tight">Platform split</h2>
           {data.platformSplit.length === 0 ? (
             <p className="text-sm text-slate-600">No platform data synced yet.</p>
           ) : (
             <ul className="space-y-2 text-sm">
               {data.platformSplit.map((split) => (
                 <li key={split.platform} className="flex justify-between gap-3">
-                  <span className="font-medium capitalize">{split.platform}</span>
+                  <PlatformBadge platform={split.platform} />
                   <span className="text-slate-600">
                     reach {formatNumber(split.reach)} · engagement{" "}
                     {formatNumber(split.engagement)}
@@ -212,7 +208,7 @@ export default async function AnalyticsPage({
               ))}
             </ul>
           )}
-          <h2 className="mb-2 mt-6 font-semibold">Best posting times</h2>
+          <h2 className="mb-2 mt-6 text-base font-bold tracking-tight">Best posting times</h2>
           {data.heatmap.topSlots.length === 0 ? (
             <p className="text-sm text-slate-600">
               Not enough published-post data yet — the heatmap fills in as post insights sync.
@@ -362,14 +358,14 @@ function TrendChart({ series }: { series: DailySeriesPoint[] }) {
             width={barWidth}
             height={Math.max(0, barHeight)}
             rx={2}
-            fill="#45c47f"
+            fill="#60a5fa"
             opacity={0.75}
           >
             <title>{`${point.dateKey}: reach ${point.reach}, engaged ${point.engagedUsers}`}</title>
           </rect>
         );
       })}
-      <polyline points={linePoints} fill="none" stroke="#105633" strokeWidth={2} />
+      <polyline points={linePoints} fill="none" stroke="#1d4ed8" strokeWidth={2} />
     </svg>
   );
 }
