@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { savePost } from "@/lib/actions/post-actions";
 import { captionAssistAction } from "@/lib/actions/ai-actions";
+import { applyCaptionTemplate } from "@/lib/caption-templates";
 import { Button, Card, Input, Label, Textarea } from "@/components/ui/primitives";
 
 export interface ComposerAccount {
@@ -18,10 +19,19 @@ export interface ComposerMedia {
   type: "image" | "video";
 }
 
+export interface ComposerTemplate {
+  id: string;
+  title: string;
+  body: string;
+  hashtags: string | null;
+  firstComment: string | null;
+}
+
 export interface ComposerInitialPost {
   id: string;
   title: string;
   baseCaption: string;
+  firstComment: string;
   status: string;
   scheduledAtLocal: string; // datetime-local value in client timezone
   destinations: { socialAccountId: string; caption: string }[];
@@ -50,6 +60,9 @@ export function ComposerForm({
   clientName,
   accounts,
   media,
+  templates,
+  clientWebsite,
+  clientWhatsapp,
   initial,
   canEdit,
   canManage,
@@ -58,6 +71,9 @@ export function ComposerForm({
   clientName: string;
   accounts: ComposerAccount[];
   media: ComposerMedia[];
+  templates: ComposerTemplate[];
+  clientWebsite: string | null;
+  clientWhatsapp: string | null;
   initial: ComposerInitialPost | null;
   canEdit: boolean;
   canManage: boolean;
@@ -65,6 +81,7 @@ export function ComposerForm({
   const [title, setTitle] = useState(initial?.title ?? "");
   const [baseCaption, setBaseCaption] = useState(initial?.baseCaption ?? "");
   const [hashtags, setHashtags] = useState("");
+  const [firstComment, setFirstComment] = useState(initial?.firstComment ?? "");
   const [scheduledAt, setScheduledAt] = useState(initial?.scheduledAtLocal ?? "");
   const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(
     new Set(initial?.destinations.map((d) => d.socialAccountId) ?? []),
@@ -159,6 +176,39 @@ export function ComposerForm({
             />
           </div>
 
+          {templates.length > 0 && canEdit ? (
+            <div>
+              <Label htmlFor="captionTemplate">Caption template (one click)</Label>
+              <select
+                id="captionTemplate"
+                defaultValue=""
+                onChange={(e) => {
+                  const template = templates.find((t) => t.id === e.target.value);
+                  if (!template) return;
+                  setBaseCaption(
+                    applyCaptionTemplate(template.body, {
+                      clientName,
+                      website: clientWebsite,
+                      whatsapp: clientWhatsapp,
+                    }),
+                  );
+                  if (template.hashtags) setHashtags(template.hashtags);
+                  if (template.firstComment) setFirstComment(template.firstComment);
+                  e.target.value = "";
+                }}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">Apply a saved template…</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>{t.title}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-slate-500">
+                Placeholders {"{client}"}, {"{website}"}, {"{whatsapp}"} fill automatically. Review before saving.
+              </p>
+            </div>
+          ) : null}
+
           <div>
             <Label htmlFor="baseCaption">Base caption</Label>
             <Textarea
@@ -192,6 +242,24 @@ export function ComposerForm({
               placeholder="#KrishiBazar #কৃষি #Rangpur"
               disabled={!canEdit}
             />
+          </div>
+
+          <div>
+            <Label htmlFor="firstComment">
+              Auto first comment (optional, your own words)
+            </Label>
+            <Textarea
+              id="firstComment"
+              name="firstComment"
+              rows={2}
+              value={firstComment}
+              onChange={(e) => setFirstComment(e.target.value)}
+              placeholder="e.g. অর্ডার করতে ইনবক্স করুন — posted as the first comment after publishing"
+              disabled={!canEdit}
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Posted best-effort after each destination publishes. Leave empty for none.
+            </p>
           </div>
 
           <fieldset>

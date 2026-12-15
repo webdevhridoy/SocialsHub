@@ -157,6 +157,7 @@ model Workspace {
   posts           Post[]
   comments        Comment[]
   savedReplies    SavedReply[]
+  captionTemplates CaptionTemplate[]
   accountInsights AccountInsightDaily[]
   postInsights    PostInsight[]
   reports         Report[]
@@ -209,6 +210,7 @@ model Client {
   posts           Post[]
   comments        Comment[]
   savedReplies    SavedReply[]
+  captionTemplates CaptionTemplate[]
   accountInsights AccountInsightDaily[]
   postInsights    PostInsight[]
   reports         Report[]
@@ -345,6 +347,10 @@ model Post {
   createdById String
   title       String
   baseCaption String     @db.Text
+  // Optional user-written first comment, posted best-effort after a
+  // successful publish on each destination. Null = none. Never
+  // auto-generated / engagement-bait by default.
+  firstComment String?   @db.Text
   status      PostStatus @default(draft)
   scheduledAt DateTime? // stored in UTC, displayed in the client timezone
   createdAt   DateTime   @default(now())
@@ -376,6 +382,11 @@ model PostDestination {
   idempotencyKey  String                @unique
   // M4 publishing worker bookkeeping
   attempts        Int                   @default(0)
+  // Auto first-comment bookkeeping: null -> posting -> posted/failed.
+  // Conditional claim prevents duplicate first comments on retries.
+  firstCommentStatus String?
+  firstCommentId     String?
+  firstCommentError  String? @db.Text
   lastAttemptAt   DateTime?
   publishedAt     DateTime?
   createdAt       DateTime              @default(now())
@@ -859,4 +870,28 @@ model PendingMetaConnection {
 
   @@index([workspaceId, expiresAt])
   @@map("pending_meta_connections")
+}
+
+// ---------- Caption templates (Phase 1) ----------
+
+// Reusable caption template for one client/brand. Body may contain
+// {client}, {website}, {whatsapp} placeholders, filled on apply in
+// the composer. firstComment is optional user-written text copied
+// into the post's first-comment field when the template is applied.
+model CaptionTemplate {
+  id           String   @id @default(cuid())
+  workspaceId  String
+  clientId     String
+  title        String
+  body         String   @db.Text
+  hashtags     String?
+  firstComment String?  @db.Text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client    Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, clientId, title])
+  @@map("caption_templates")
 }

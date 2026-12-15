@@ -81,7 +81,7 @@ export default async function CalendarPage({
   }
 
   const timeZone = client.timezone;
-  const view = params.view === "week" ? "week" : "month";
+  const view = params.view === "week" ? "week" : params.view === "quarter" ? "quarter" : "month";
   const todayKey = dateKeyInTimeZone(new Date(), timeZone);
   const anchorKey = params.date && parseDateKey(params.date) ? params.date : todayKey;
   const anchor = parseDateKey(anchorKey)!;
@@ -89,17 +89,37 @@ export default async function CalendarPage({
     ? (params.status as PostStatus | "")
     : "";
 
+  const quarterMonths =
+    view === "quarter"
+      ? [0, 1, 2].map((offset) => {
+          const total = anchor.year * 12 + (anchor.month - 1) + offset;
+          const year = Math.floor(total / 12);
+          const month = (total % 12) + 1;
+          return {
+            year,
+            month,
+            label: new Intl.DateTimeFormat("en-GB", {
+              month: "long",
+              year: "numeric",
+              timeZone,
+            }).format(new Date(Date.UTC(year, month - 1, 15))),
+            cells: monthGrid(year, month),
+          };
+        })
+      : [];
   const cells =
     view === "month"
       ? monthGrid(anchor.year, anchor.month)
-      : weekDateKeys(anchorKey).map((dateKey) => ({
-          dateKey,
-          day: parseDateKey(dateKey)!.day,
-          inMonth: true,
-        }));
+      : view === "quarter"
+        ? quarterMonths.flatMap((m) => m.cells)
+        : weekDateKeys(anchorKey).map((dateKey) => ({
+            dateKey,
+            day: parseDateKey(dateKey)!.day,
+            inMonth: true,
+          }));
   const { start, end } = dateKeysRangeUtc(cells.map((c) => c.dateKey), timeZone);
 
-  const [posts, reviewPosts] = await Promise.all([
+  const [posts, reviewPosts, futureScheduled] = await Promise.all([
     prisma.post.findMany({
       where: {
         workspaceId: workspace.id,
@@ -126,7 +146,36 @@ export default async function CalendarPage({
       orderBy: { createdAt: "asc" },
       take: 100,
     }),
+    prisma.post.findMany({
+      where: {
+        workspaceId: workspace.id,
+        clientId: client.id,
+        status: { in: ["scheduled", "publishing"] },
+        scheduledAt: { gte: new Date() },
+      },
+      select: { scheduledAt: true },
+      orderBy: { scheduledAt: "asc" },
+      take: 500,
+    }),
   ]);
+
+  // Buffer / runway (Phase 1): real scheduled counts, no estimates.
+  const nowMs = Date.now();
+  const futureTimes = futureScheduled
+    .map((p) => p.scheduledAt?.getTime())
+    .filter((t): t is number => typeof t === "number");
+  const withinDays = (days: number) =>
+    futureTimes.filter((t) => t <= nowMs + days * 86_400_000).length;
+  const runwayDays =
+    futureTimes.length > 0
+      ? Math.floor((futureTimes[futureTimes.length - 1] - nowMs) / 86_400_000)
+      : 0;
+  const scheduledDayKeys = new Set(
+    futureTimes.map((t) => dateKeyInTimeZone(new Date(t), timeZone)),
+  );
+  const gapDaysNext14 = Array.from({ length: 14 }, (_, i) =>
+    addDaysToDateKey(todayKey, i),
+  ).filter((key) => !scheduledDayKeys.has(key));
 
   const postsByDay = new Map<string, typeof posts>();
   for (const post of posts) {
@@ -138,7 +187,9 @@ export default async function CalendarPage({
   }
 
   const heading =
-    view === "month"
+    view === "quarter"
+      ? `${quarterMonths[0].label} — ${quarterMonths[2].label}`
+      : view === "month"
       ? new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone }).format(
           new Date(Date.UTC(anchor.year, anchor.month - 1, 15)),
         )
@@ -146,7 +197,7 @@ export default async function CalendarPage({
 
   const shift = (amount: number) => {
     if (view === "week") return addDaysToDateKey(anchorKey, amount * 7);
-    const month = anchor.month + amount;
+    const month = anchor.month + amount * (view === "quarter" ? 3 : 1);
     const year = anchor.year + Math.floor((month - 1) / 12);
     const normalizedMonth = (((month - 1) % 12) + 12) % 12 + 1;
     return toDateKey(year, normalizedMonth, 1);
@@ -177,6 +228,7 @@ export default async function CalendarPage({
           <Link href={href({ date: shift(1) })} className={navLink}>Next →</Link>
           <Link href={href({ view: "month" })} className={`${navLink} ${view === "month" ? "bg-brand-50 font-bold text-brand-800" : ""}`}>Month</Link>
           <Link href={href({ view: "week" })} className={`${navLink} ${view === "week" ? "bg-brand-50 font-bold text-brand-800" : ""}`}>Week</Link>
+          <Link href={href({ view: "quarter" })} className={`${navLink} ${view === "quarter" ? "bg-brand-50 font-bold text-brand-800" : ""}`}>3 months</Link>
         </div>
       </div>
 
@@ -196,6 +248,22 @@ export default async function CalendarPage({
         ))}
       </div>
 
+      <Card>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+          <span className="font-bold">Schedule buffer</span>
+          <span>Next 3 days: <strong>{withinDays(3)}</strong> posts</span>
+          <span>Next 7 days: <strong>{withinDays(7)}</strong></span>
+          <span>Next 30 days: <strong>{withinDays(30)}</strong></span>
+          <span>Next 90 days: <strong>{withinDays(90)}</strong></span>
+          <span>Runway: <strong>{runwayDays} days</strong></span>
+          <span className={gapDaysNext14.length > 0 ? "text-amber-700" : "text-emerald-700"}>
+            {gapDaysNext14.length === 0
+              ? "Every day covered for 14 days ✓"
+              : `${gapDaysNext14.length} empty day(s) in next 14: ${gapDaysNext14.slice(0, 5).join(", ")}${gapDaysNext14.length > 5 ? "…" : ""}`}
+          </span>
+        </div>
+      </Card>
+
       <FieldError message={params.error} />
       {params.batch && (
         <p className="rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-800">{params.batch}</p>
@@ -203,6 +271,40 @@ export default async function CalendarPage({
 
       <div className="grid gap-6 xl:grid-cols-[1fr_380px]">
         <Card className="overflow-x-auto p-3">
+          {view === "quarter" ? (
+            <div className="grid gap-4 lg:grid-cols-3">
+              {quarterMonths.map((m) => (
+                <div key={`${m.year}-${m.month}`}>
+                  <h3 className="mb-2 text-sm font-bold">{m.label}</h3>
+                  <div className="grid grid-cols-7 gap-1">
+                    {WEEKDAYS.map((day) => (
+                      <div key={day} className="text-center text-[10px] font-bold text-slate-500">{day}</div>
+                    ))}
+                    {m.cells.map((cell) => {
+                      const count = (postsByDay.get(cell.dateKey) ?? []).length;
+                      return (
+                        <Link
+                          key={cell.dateKey}
+                          href={href({ view: "month", date: cell.dateKey })}
+                          title={`${cell.dateKey}: ${count} post(s)`}
+                          className={`rounded-lg border p-1 text-center text-xs ${
+                            cell.dateKey === todayKey
+                              ? "border-brand-400 bg-brand-50 font-bold"
+                              : count > 0
+                                ? "border-emerald-200 bg-emerald-50"
+                                : "border-slate-200 bg-white"
+                          } ${cell.inMonth ? "" : "opacity-40"}`}
+                        >
+                          {cell.day}
+                          {count > 0 ? <span className="block text-[10px] font-bold text-emerald-700">{count} post{count === 1 ? "" : "s"}</span> : null}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
           <div className="grid min-w-[640px] grid-cols-7 gap-1">
             {WEEKDAYS.map((day) => (
               <div key={day} className="px-2 py-1 text-center text-xs font-bold text-slate-500">{day}</div>
@@ -237,6 +339,7 @@ export default async function CalendarPage({
               );
             })}
           </div>
+          )}
         </Card>
 
         <Card>

@@ -209,6 +209,10 @@ export default async function AnalyticsPage({
             </ul>
           )}
           <h2 className="mb-2 mt-6 text-base font-bold tracking-tight">Best posting times</h2>
+          <p className="mb-2 text-xs text-slate-500">
+            Median-based (one viral post cannot fake a best time) · based on{" "}
+            {data.heatmap.sampleSize} published post(s) with synced insights.
+          </p>
           {data.heatmap.topSlots.length === 0 ? (
             <p className="text-sm text-slate-600">
               Not enough published-post data yet — the heatmap fills in as post insights sync.
@@ -220,8 +224,8 @@ export default async function AnalyticsPage({
                   <span className="font-semibold">
                     {DAY_NAMES_SHORT[slot.day]} {formatHour(slot.hour)}
                   </span>{" "}
-                  — avg engagement {slot.avgEngagement.toFixed(1)} over {slot.postCount} post
-                  {slot.postCount === 1 ? "" : "s"}
+                  — median engagement {slot.medianEngagement} over {slot.postCount} post
+                  {slot.postCount === 1 ? "" : "s"} · {slot.confidence} confidence
                 </li>
               ))}
             </ul>

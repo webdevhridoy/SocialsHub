@@ -41,6 +41,7 @@ const postSchema = z.object({
   title: z.string().trim().min(1, "Title is required.").max(200),
   baseCaption: z.string().trim().min(1, "Caption is required.").max(10000),
   hashtags: z.string().trim().max(1000).optional(),
+  firstComment: z.string().trim().max(2000).optional(),
   scheduledAt: z.string().trim().optional(),
   intent: z.enum(["draft", "review", "schedule"]),
 });
@@ -90,6 +91,7 @@ export async function savePost(formData: FormData) {
     title: String(formData.get("title") ?? ""),
     baseCaption: String(formData.get("baseCaption") ?? ""),
     hashtags: String(formData.get("hashtags") ?? "") || undefined,
+    firstComment: String(formData.get("firstComment") ?? "") || undefined,
     scheduledAt: String(formData.get("scheduledAt") ?? "") || undefined,
     intent: String(formData.get("intent") ?? "draft"),
   });
@@ -198,6 +200,7 @@ export async function savePost(formData: FormData) {
         data: {
           title: data.title,
           baseCaption: data.baseCaption,
+          firstComment: data.firstComment ?? null,
           status: nextStatus,
           scheduledAt,
         },
@@ -211,6 +214,7 @@ export async function savePost(formData: FormData) {
           createdById: user.id,
           title: data.title,
           baseCaption: data.baseCaption,
+          firstComment: data.firstComment ?? null,
           status: nextStatus,
           scheduledAt,
         },

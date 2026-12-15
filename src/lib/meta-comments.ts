@@ -306,3 +306,31 @@ export async function hideComment(
     };
   }
 }
+
+/**
+ * Post the user-written first comment on a just-published post/media
+ * as the Page / IG account (Phase 1). Best-effort: typed result,
+ * never throws. FB: POST /{post-id}/comments; IG: POST
+ * /{media-id}/comments. Needs pages_manage_engagement /
+ * instagram_manage_comments (same scopes as reply).
+ */
+export async function postFirstComment(
+  account: Pick<SocialAccount, "name" | "accessTokenEncrypted">,
+  externalPostId: string,
+  text: string,
+): Promise<CommentActionResult> {
+  try {
+    const token = accountToken(account as SocialAccount);
+    const result = await graphRequest<{ id?: string }>(
+      `/${externalPostId}/comments`,
+      token,
+      { method: "POST", params: { message: text } },
+    );
+    return { ok: true, providerReplyId: result.id };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "First comment failed unexpectedly.",
+    };
+  }
+}

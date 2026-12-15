@@ -78,6 +78,17 @@ class FakeRepo implements PublishingRepo {
     dest.error = error;
   }
 
+  async claimFirstComment(id: string) {
+    const dest = this.destinations.get(id)!;
+    if (dest.firstCommentStatus === "posted") return false;
+    dest.firstCommentStatus = "posting";
+    return true;
+  }
+
+  async markFirstComment(id: string, status: "posted" | "failed") {
+    this.destinations.get(id)!.firstCommentStatus = status;
+  }
+
   async listDestinationStatuses(
     postId: string,
   ): Promise<PostDestinationStatus[]> {
@@ -109,6 +120,10 @@ function makeDestination(
     error: null,
     postStatus: "scheduled",
     scheduledAt: new Date(Date.now() - 60_000),
+    postTitle: "Test post",
+    clientName: "Test Client",
+    firstComment: null,
+    firstCommentStatus: null,
     account: {
       platform: "facebook",
       externalId: "page_1",

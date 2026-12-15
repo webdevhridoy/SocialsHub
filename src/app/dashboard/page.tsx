@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getActiveContext } from "@/lib/tenant";
 import {
+  addDaysToDateKey,
   dateKeyInTimeZone,
   dateKeysRangeUtc,
   formatDateTimeInTimeZone,
@@ -49,6 +50,7 @@ export default async function DashboardPage() {
     nextScheduled,
     openComments,
     openLeads,
+    publishedLast7,
   ] = clientWhere
     ? await Promise.all([
         prisma.socialAccount.count({
@@ -84,8 +86,37 @@ export default async function DashboardPage() {
         prisma.comment.count({
           where: { ...clientWhere, status: "open", isLead: true },
         }),
+        prisma.postDestination.findMany({
+          where: {
+            status: "published",
+            publishedAt: { gte: new Date(now.getTime() - 7 * 86_400_000) },
+            post: { workspaceId: workspace.id, clientId: client.id },
+          },
+          select: { publishedAt: true },
+        }),
       ])
-    : [0, 0, 0, 0, 0, [], 0, 0];
+    : [0, 0, 0, 0, 0, [], 0, 0, []];
+
+  // Real last-7-days publishing bars (Phase 1 dashboard honesty):
+  // counts of actually published destinations per client-timezone day.
+  const todayKey = dateKeyInTimeZone(now, timeZone);
+  const last7 = Array.from({ length: 7 }, (_, i) => {
+    const key = addDaysToDateKey(todayKey, i - 6);
+    return {
+      key,
+      count: publishedLast7.filter(
+        (d) => d.publishedAt && dateKeyInTimeZone(d.publishedAt, timeZone) === key,
+      ).length,
+    };
+  });
+  const last7Max = Math.max(1, ...last7.map((d) => d.count));
+  const todayLabel = new Intl.DateTimeFormat("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone,
+  }).format(now);
 
   const stats = [
     { label: "Scheduled this week", value: scheduledThisWeek, href: "/dashboard/calendar", icon: "🗓", accent: "bg-blue-50 text-blue-600" },
@@ -111,7 +142,7 @@ export default async function DashboardPage() {
           subtitle={
             <>
               Welcome back{user.name ? `, ${user.name}` : ""} · signed in as{" "}
-              <span className="font-semibold text-slate-700">{membership?.role}</span> · {timeZone}
+              <span className="font-semibold text-slate-700">{membership?.role}</span> · {todayLabel} · {timeZone}
               {client ? ` · queue ${client.queueTimes.join(", ")}` : ""}
             </>
           }
@@ -145,6 +176,28 @@ export default async function DashboardPage() {
           </Link>
         ))}
       </div>
+
+      <Card>
+        <h2 className="text-base font-bold tracking-tight">
+          Published last 7 days (real)
+        </h2>
+        <div className="mt-4 flex h-28 items-end gap-2">
+          {last7.map((day) => (
+            <div key={day.key} className="flex flex-1 flex-col items-center gap-1">
+              <span className="text-xs font-bold text-slate-700">{day.count}</span>
+              <div
+                className="w-full rounded-t-lg bg-brand-500"
+                style={{ height: `${Math.max(4, (day.count / last7Max) * 72)}px` }}
+                title={`${day.key}: ${day.count} published`}
+              />
+              <span className="text-[10px] text-slate-500">{day.key.slice(5)}</span>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-slate-500">
+          Actual published destinations per day in {timeZone}. No sample data.
+        </p>
+      </Card>
 
       <Card>
         <div className="flex items-center justify-between">

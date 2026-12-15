@@ -76,6 +76,18 @@ Safe route, and the only route SocialsHub uses:
 - 30-second execution timeout; endpoint must respond quickly (publish sweep
   is bounded to 20 destinations).
 
+## Telegram Bot API (alerts, Phase 1)
+
+Checked 2026-12-15 against Telegram Bots FAQ / Bot API docs:
+avoid >1 message/sec to a single chat, >20/min to a group, ~30/sec
+bulk; exceeding returns HTTP 429 with `parameters.retry_after`.
+Message text limit 4096 chars. SocialsHub sends only to one owner
+chat (publish success/failure, once-daily report, deduped viral
+milestones), serializes sends >=1.1s apart, truncates to 4096
+chars, and waits `retry_after` (capped) once on 429. No broadcast,
+no unsolicited messages to customers. Inert without
+TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID.
+
 ## Operating checklist before scaling automation
 
 - [ ] Meta app: Business Verification + App Review (Advanced Access) +

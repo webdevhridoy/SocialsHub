@@ -11,7 +11,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      {/* suppressHydrationWarning: browser extensions (e.g. Grammarly) inject
+          attributes on <body> before React hydrates, which otherwise triggers
+          a harmless hydration-mismatch console error. */}
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 }

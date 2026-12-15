@@ -148,58 +148,84 @@ export interface HeatmapSlot {
   totalEngagement: number;
   postCount: number;
   avgEngagement: number;
+  /** Median engagement — one viral post cannot dominate the slot. */
+  medianEngagement: number;
+  /** Honest sample-size confidence: low n<3, medium n<6, high n>=6. */
+  confidence: "low" | "medium" | "high";
+}
+
+export function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[mid]
+    : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export function confidenceForSample(n: number): "low" | "medium" | "high" {
+  return n >= 6 ? "high" : n >= 3 ? "medium" : "low";
 }
 
 export interface BestTimeHeatmap {
-  /** grid[day][hour] = total engagement. */
+  /** grid[day][hour] = median engagement (outlier-resistant). */
   grid: number[][];
   counts: number[][];
   max: number;
   topSlots: HeatmapSlot[];
+  /** Total posts the heatmap is based on. */
+  sampleSize: number;
 }
 
 /**
  * Best-posting-time heatmap from past posts: engagement bucketed by
- * weekday × hour in the client timezone. Top slots rank by average
- * engagement (so one viral post in a lonely slot still shows, but
- * repeated good slots win ties by post count).
+ * weekday × hour in the client timezone. Slots rank by MEDIAN
+ * engagement so one viral outlier cannot fake a best time; sample
+ * size + confidence are reported honestly.
  */
 export function bestTimeHeatmap(
   posts: HeatmapPost[],
   timeZone: string,
   topCount = 3,
 ): BestTimeHeatmap {
-  const grid = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
-  const counts = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
+  const buckets = Array.from({ length: 7 }, () =>
+    Array.from({ length: 24 }, () => [] as number[]),
+  );
   for (const post of posts) {
     const day = dayOfWeek(dateKeyInTimeZone(post.publishedAt, timeZone));
     const hour = zonedParts(post.publishedAt, timeZone).hour;
-    grid[day][hour] += post.engagement;
-    counts[day][hour] += 1;
+    buckets[day][hour].push(post.engagement);
   }
+  const grid = buckets.map((row) => row.map((values) => median(values)));
+  const counts = buckets.map((row) => row.map((values) => values.length));
   let max = 0;
   const slots: HeatmapSlot[] = [];
   for (let day = 0; day < 7; day++) {
     for (let hour = 0; hour < 24; hour++) {
-      max = Math.max(max, grid[day][hour]);
-      if (counts[day][hour] > 0) {
-        slots.push({
-          day,
-          hour,
-          totalEngagement: grid[day][hour],
-          postCount: counts[day][hour],
-          avgEngagement: grid[day][hour] / counts[day][hour],
-        });
-      }
+      const values = buckets[day][hour];
+      if (values.length === 0) continue;
+      const med = median(values);
+      max = Math.max(max, med);
+      const total = values.reduce((a, b) => a + b, 0);
+      slots.push({
+        day,
+        hour,
+        totalEngagement: total,
+        postCount: values.length,
+        avgEngagement: total / values.length,
+        medianEngagement: med,
+        confidence: confidenceForSample(values.length),
+      });
     }
   }
+  // Rank by median first (viral-outlier resistant), then sample size.
   slots.sort(
     (a, b) =>
-      b.avgEngagement - a.avgEngagement ||
+      b.medianEngagement - a.medianEngagement ||
       b.postCount - a.postCount ||
       b.totalEngagement - a.totalEngagement,
   );
-  return { grid, counts, max, topSlots: slots.slice(0, topCount) };
+  return { grid, counts, max, topSlots: slots.slice(0, topCount), sampleSize: posts.length };
 }
 
 export interface RankablePost {
@@ -317,7 +343,7 @@ export function buildWeeklyReportMarkdown(input: WeeklyReportInput): string {
   } else {
     for (const slot of input.bestSlots) {
       lines.push(
-        `- ${DAY_NAMES[slot.day]} around ${formatHour(slot.hour)} (avg engagement ${slot.avgEngagement.toFixed(1)} over ${slot.postCount} post${slot.postCount === 1 ? "" : "s"})`,
+        `- ${DAY_NAMES[slot.day]} around ${formatHour(slot.hour)} (median engagement ${slot.medianEngagement} over ${slot.postCount} post${slot.postCount === 1 ? "" : "s"}, ${slot.confidence} confidence)`,
       );
     }
   }

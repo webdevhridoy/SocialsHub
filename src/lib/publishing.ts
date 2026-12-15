@@ -47,6 +47,10 @@ export interface DestinationRecord {
   externalUrl: string | null;
   postStatus: PostStatus;
   scheduledAt: Date | null;
+  postTitle: string;
+  clientName: string;
+  firstComment: string | null;
+  firstCommentStatus: string | null;
   account: {
     platform: SocialPlatform;
     externalId: string;
@@ -79,6 +83,14 @@ export interface PublishingRepo {
     error: string,
     final: boolean,
   ): Promise<void>;
+  /** Claim first-comment posting (null/failed -> posting). */
+  claimFirstComment(id: string): Promise<boolean>;
+  markFirstComment(
+    id: string,
+    status: "posted" | "failed",
+    commentId: string | null,
+    error: string | null,
+  ): Promise<void>;
   listDestinationStatuses(
     postId: string,
   ): Promise<PostDestinationStatus[]>;
@@ -98,6 +110,38 @@ export interface PublishOptions {
   decrypt?: (encrypted: string) => string;
   maxAttempts?: number;
   now?: () => Date;
+  /** Injectable for tests; default posts via Meta Graph. */
+  postFirstComment?: (
+    destination: DestinationRecord,
+    accessToken: string,
+    externalPostId: string,
+    text: string,
+  ) => Promise<{ ok: boolean; providerReplyId?: string; error?: string }>;
+  /** Injectable for tests; default sends Telegram alert if configured. */
+  notify?: (text: string) => Promise<unknown>;
+}
+
+async function notifyBestEffort(
+  options: PublishOptions,
+  destination: DestinationRecord,
+  ok: boolean,
+  externalUrl: string | null,
+  error?: string,
+): Promise<void> {
+  try {
+    const { formatPublishAlert, sendTelegramAlert } = await import("./telegram");
+    const text = formatPublishAlert({
+      ok,
+      clientName: destination.clientName,
+      platform: destination.account.platform,
+      title: destination.postTitle,
+      externalUrl,
+      error,
+    });
+    await (options.notify ? options.notify(text) : sendTelegramAlert(text));
+  } catch {
+    // Alerts must never affect publishing.
+  }
 }
 
 async function rollupPostStatus(
@@ -191,6 +235,7 @@ export async function publishDestination(
       metadata: { postId: destination.postId, attempt },
     });
     await rollupPostStatus(repo, destination.postId);
+    await notifyBestEffort(options, destination, false, null, error);
     return { outcome: "failed", error };
   };
 
@@ -241,6 +286,58 @@ export async function publishDestination(
       },
     });
     await rollupPostStatus(repo, destination.postId);
+    // Auto first comment (Phase 1): user-written text only,
+    // best-effort, claimed so retries never double-comment, and a
+    // failure here never fails the publish.
+    const firstComment = destination.firstComment?.trim();
+    if (firstComment && destination.firstCommentStatus !== "posted") {
+      try {
+        if (await repo.claimFirstComment(destinationId)) {
+          const postFirst =
+            options.postFirstComment ??
+            (async (dest, _token, externalPostId, text) => {
+              const { postFirstComment } = await import("./meta-comments");
+              const row = await prisma.socialAccount.findFirst({
+                where: { destinations: { some: { id: dest.id } } },
+                select: { name: true, accessTokenEncrypted: true },
+              });
+              if (!row) return { ok: false, error: "Account not found." };
+              return postFirstComment(row, externalPostId, text);
+            });
+          const fc = await postFirst(
+            destination,
+            accessToken,
+            result.externalPostId,
+            firstComment,
+          );
+          await repo.markFirstComment(
+            destinationId,
+            fc.ok ? "posted" : "failed",
+            (fc.ok ? fc.providerReplyId : undefined) ?? null,
+            fc.ok ? null : (fc.error ?? "First comment failed."),
+          );
+          await repo.log({
+            type: "first_comment",
+            refId: destinationId,
+            status: fc.ok ? "posted" : "failed",
+            message: fc.ok
+              ? "First comment posted."
+              : `First comment failed: ${fc.error ?? "unknown"}`,
+            metadata: { postId: destination.postId },
+          });
+        }
+      } catch (fcError) {
+        await repo
+          .markFirstComment(
+            destinationId,
+            "failed",
+            null,
+            fcError instanceof Error ? fcError.message : "First comment failed.",
+          )
+          .catch(() => undefined);
+      }
+    }
+    await notifyBestEffort(options, destination, true, result.externalUrl);
     return { outcome: "published", result };
   } catch (error) {
     const message =
@@ -278,6 +375,9 @@ export const prismaPublishingRepo: PublishingRepo = {
           select: {
             status: true,
             scheduledAt: true,
+            title: true,
+            firstComment: true,
+            client: { select: { name: true } },
             postMedia: {
               orderBy: { sortOrder: "asc" },
               include: { media: { select: { url: true, type: true } } },
@@ -297,6 +397,10 @@ export const prismaPublishingRepo: PublishingRepo = {
       externalUrl: row.externalUrl,
       postStatus: row.post.status,
       scheduledAt: row.post.scheduledAt,
+      postTitle: row.post.title,
+      clientName: row.post.client.name,
+      firstComment: row.post.firstComment,
+      firstCommentStatus: row.firstCommentStatus,
       account: {
         platform: row.socialAccount.platform,
         externalId: row.socialAccount.externalId,
@@ -362,6 +466,28 @@ export const prismaPublishingRepo: PublishingRepo = {
         status: final ? "failed" : "scheduled",
         error,
         lastAttemptAt: new Date(),
+      },
+    });
+  },
+
+  async claimFirstComment(id) {
+    const claimed = await prisma.postDestination.updateMany({
+      where: {
+        id,
+        OR: [{ firstCommentStatus: null }, { firstCommentStatus: "failed" }],
+      },
+      data: { firstCommentStatus: "posting", firstCommentError: null },
+    });
+    return claimed.count === 1;
+  },
+
+  async markFirstComment(id, status, commentId, error) {
+    await prisma.postDestination.update({
+      where: { id },
+      data: {
+        firstCommentStatus: status,
+        firstCommentId: commentId,
+        firstCommentError: error,
       },
     });
   },
