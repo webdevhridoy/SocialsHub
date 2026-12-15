@@ -35,11 +35,14 @@ export interface PublishSweepSummary {
   failed: number;
   retrying: number;
   results: { destinationId: string; outcome: string }[];
+  telegram?: { dailyReport: string; viralAlerts: number };
 }
 
 export interface PublishSweepDeps {
   listDueDestinationIds: (limit: number, now: Date) => Promise<string[]>;
   publish: (destinationId: string) => Promise<PublishOutcome>;
+  /** Daily-report + viral checks; default runs Telegram checks. */
+  telegramChecks?: (now: Date) => Promise<{ dailyReport: string; viralAlerts: number }>;
   limit?: number;
   now?: () => Date;
 }
@@ -97,6 +100,17 @@ export async function runPublishSweep(
       summary.retrying++;
       summary.results.push({ destinationId, outcome: "retrying" });
     }
+  }
+
+  // Telegram daily report + viral spike (Phase 1): deduped/throttled
+  // inside runTelegramChecks, inert without env vars, never fails sweep.
+  try {
+    const checks =
+      deps.telegramChecks ??
+      (async (at: Date) => (await import("./telegram-alerts")).runTelegramChecks(at));
+    summary.telegram = await checks(now);
+  } catch {
+    summary.telegram = { dailyReport: "failed", viralAlerts: 0 };
   }
 
   return summary;

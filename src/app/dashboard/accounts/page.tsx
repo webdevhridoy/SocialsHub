@@ -23,7 +23,7 @@ import { prisma } from "@/lib/db";
 import { isMetaConfigured, metaConfigStatus } from "@/lib/providers/meta";
 import { PROVIDER_STUBS } from "@/lib/providers/stubs";
 import { MANAGER_ROLES, getActiveContext } from "@/lib/tenant";
-import { Button, Card } from "@/components/ui/primitives";
+import { Button, Card, PageHeader, PlatformBadge } from "@/components/ui/primitives";
 
 export const dynamic = "force-dynamic";
 
@@ -55,14 +55,14 @@ function formatDate(date: Date | null, timezone: string): string {
 function HealthBadge({ status, tokenExpiresAt }: { status: string; tokenExpiresAt: Date | null }) {
   const health = accountHealth(status, tokenExpiresAt);
   const styles: Record<string, string> = {
-    connected: "bg-emerald-100 text-emerald-800",
-    expiring_soon: "bg-amber-100 text-amber-800",
-    expired: "bg-red-100 text-red-800",
-    needs_reauthorization: "bg-amber-100 text-amber-800",
-    disconnected: "bg-slate-200 text-slate-600",
+    connected: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-100",
+    expiring_soon: "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-100",
+    expired: "bg-red-50 text-red-700 ring-1 ring-inset ring-red-100",
+    needs_reauthorization: "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-100",
+    disconnected: "bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200",
   };
   const labels: Record<string, string> = {
-    connected: "Connected",
+    connected: "● Connected",
     expiring_soon: "Token expiring soon",
     expired: "Token expired — reconnect",
     needs_reauthorization: "Needs reconnect",
@@ -81,7 +81,9 @@ function PlatformIcon({ platform }: { platform: string }) {
   return (
     <span
       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-white ${
-        platform === "facebook" ? "bg-blue-600" : "bg-pink-600"
+        platform === "facebook"
+          ? "bg-gradient-to-br from-blue-500 to-blue-700"
+          : "bg-gradient-to-br from-pink-500 via-rose-500 to-amber-500"
       }`}
       aria-hidden
     >
@@ -91,7 +93,7 @@ function PlatformIcon({ platform }: { platform: string }) {
 }
 
 const selectClass =
-  "w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:w-auto";
+  "w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-100 sm:w-auto";
 
 export default async function AccountsPage({
   searchParams,
@@ -167,30 +169,26 @@ export default async function AccountsPage({
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Accounts</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Every Facebook Page, Instagram and ad account in this workspace,
-            grouped by client/brand. Disconnect or delete here only removes
-            SocialsHub&apos;s connection — nothing is ever deleted on Meta.
-          </p>
-        </div>
-        {canManage && client ? (
-          <a href="/api/meta/connect">
-            <Button type="button">Connect Meta</Button>
-          </a>
-        ) : null}
-      </div>
+    <div className="mx-auto max-w-5xl space-y-6">
+      <PageHeader
+        title="Connected Accounts & Setup"
+        subtitle="Every Facebook Page, Instagram and ad account in this workspace, grouped by client/brand. Disconnect or delete here only removes SocialsHub's connection — nothing is ever deleted on Meta."
+        actions={
+          canManage && client ? (
+            <a href="/api/meta/connect">
+              <Button type="button">+ Connect Meta</Button>
+            </a>
+          ) : null
+        }
+      />
 
       {params.msg ? (
-        <p className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+        <p className="rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 shadow-card" role="status">
           {params.msg}
         </p>
       ) : null}
       {params.error ? (
-        <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+        <p className="rounded-2xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700 shadow-card" role="alert">
           {ERROR_MESSAGES[params.error] ?? params.error}
         </p>
       ) : null}
@@ -359,11 +357,11 @@ export default async function AccountsPage({
                   {c.name}
                   {client?.id === c.id ? " · active" : ""}
                 </h3>
-                <ul className="mt-2 divide-y divide-slate-100">
+                <ul className="mt-3 space-y-3">
                   {(accountsByClient.get(c.id) ?? []).map((account) => {
                     const decision = deleteDecision(account._count);
                     return (
-                      <li key={account.id} className="py-3">
+                      <li key={account.id} className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4 transition hover:bg-white hover:shadow-card">
                         <div className="flex flex-wrap items-center gap-3">
                           <PlatformIcon platform={account.platform} />
                           <div className="min-w-0 flex-1">
@@ -380,20 +378,22 @@ export default async function AccountsPage({
                               ) : (
                                 account.name
                               )}{" "}
-                              <span className="font-normal capitalize text-slate-500">
-                                · {account.platform}
-                                {account.username ? ` · @${account.username}` : ""}
-                              </span>
+                              {account.username ? (
+                                <span className="font-normal text-slate-500"> · @{account.username}</span>
+                              ) : null}
                             </p>
                             <p className="text-xs text-slate-500">
                               Token expiry: {formatDate(account.tokenExpiresAt, timezone)} ·
                               Last synced: {formatDate(account.lastSyncedAt, timezone)}
                             </p>
                           </div>
-                          <HealthBadge
-                            status={account.status}
-                            tokenExpiresAt={account.tokenExpiresAt}
-                          />
+                          <span className="flex shrink-0 flex-wrap items-center gap-1.5">
+                            <PlatformBadge platform={account.platform} />
+                            <HealthBadge
+                              status={account.status}
+                              tokenExpiresAt={account.tokenExpiresAt}
+                            />
+                          </span>
                         </div>
 
                         {canManage ? (

@@ -52,7 +52,7 @@ export default async function AuditPage({
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Audit log</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Audit log</h1>
         <p className="mt-1 text-sm text-slate-600">
           Every publish, AI, ads, team and billing action in {workspace.name} —
           newest first, latest 100.

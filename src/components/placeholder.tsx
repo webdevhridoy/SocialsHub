@@ -3,7 +3,7 @@ import { Card } from "@/components/ui/primitives";
 export function ComingSoon({ title, milestone, description }: { title: string; milestone: string; description: string }) {
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">{title}</h1>
+      <h1 className="text-2xl font-extrabold tracking-tight">{title}</h1>
       <Card>
         <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">
           Coming in {milestone}

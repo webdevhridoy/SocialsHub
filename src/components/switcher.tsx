@@ -24,7 +24,7 @@ export function WorkspaceClientSwitcher({
   const [pending, startTransition] = useTransition();
 
   const selectClass =
-    "w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white outline-none focus:border-brand-400 disabled:opacity-60";
+    "w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-medium text-slate-800 shadow-sm outline-none transition focus:border-brand-400 focus:bg-white focus:ring-2 focus:ring-brand-100 disabled:opacity-60";
 
   function onWorkspaceChange(next: string) {
     setWorkspaceId(next);
@@ -51,7 +51,7 @@ export function WorkspaceClientSwitcher({
       <div>
         <label
           htmlFor="switcher-workspace"
-          className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-400"
+          className="mb-1 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400"
         >
           Workspace
         </label>
@@ -73,7 +73,7 @@ export function WorkspaceClientSwitcher({
       <div>
         <label
           htmlFor="switcher-client"
-          className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-400"
+          className="mb-1 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400"
         >
           Client / brand
         </label>
@@ -93,7 +93,7 @@ export function WorkspaceClientSwitcher({
           ))}
         </select>
       </div>
-      {pending && <p className="px-1 text-xs text-slate-400">Switching… loading page details</p>}
+      {pending && <p className="px-1 text-xs text-brand-600">Switching… loading page details</p>}
     </div>
   );
 }

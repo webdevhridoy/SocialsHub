@@ -29,7 +29,7 @@ export default async function SettingsPage({
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Workspace settings</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight">Workspace settings</h1>
         <p className="mt-1 text-sm text-slate-600">
           {workspace.name} · {workspace.type} · slug <code>{workspace.slug}</code>
         </p>
