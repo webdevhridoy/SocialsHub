@@ -184,3 +184,5 @@ Health check for uptime monitors: `GET /api/health` → 200 when the DB answers.
 4. Watch it publish on both platforms exactly once, with correct Bangla
    captions, without opening Facebook/Instagram (within one cron tick
    on Vercel). Check the Audit log (`cron_publish` + per-post rows).
+
+<!-- redeploy 2026-12-16 webhook env -->
