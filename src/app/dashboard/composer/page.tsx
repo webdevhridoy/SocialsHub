@@ -93,7 +93,14 @@ export default async function ComposerPage({
             take: 50,
             include: {
               client: { select: { name: true } },
-              _count: { select: { destinations: true } },
+              destinations: {
+                select: { socialAccount: { select: { platform: true } } },
+              },
+              postMedia: {
+                orderBy: { sortOrder: "asc" },
+                take: 1,
+                select: { media: { select: { url: true, type: true } } },
+              },
             },
           }),
           params.postId
@@ -135,13 +142,16 @@ export default async function ComposerPage({
     : null;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-[1280px] space-y-5">
       <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Composer</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          {client
-            ? `Write once, adapt per platform for ${client.name} — পোস্ট তৈরি করুন।`
-            : "Select a client to compose posts."}
+        <Link href="#recent-posts" className="text-sm font-medium text-slate-500 transition hover:text-blue-700">
+          ‹ Back to Posts
+        </Link>
+        <h1 className="mt-1 text-[28px] font-extrabold tracking-tight text-slate-900">
+          Composer{client ? ` – ${client.name}` : ""}
+        </h1>
+        <p className="mt-0.5 text-sm text-slate-500">
+          Create, schedule and <span className="font-semibold text-blue-600">publish content</span> across your social media channels.
         </p>
       </div>
 
@@ -182,94 +192,111 @@ export default async function ComposerPage({
           initial={initial}
           canEdit={canEdit}
           canManage={canManage}
+          timezone={timezone}
         />
       ) : null}
 
       {client ? (
         <Card>
-          <h2 className="text-base font-semibold text-slate-900">
-            Caption templates — {client.name} ({templates.length})
-          </h2>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600" aria-hidden>▦</span>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Caption templates — {client.name} ({templates.length})
+                </h2>
+                <p className="text-sm text-slate-500">Save reusable caption formats for this client.</p>
+              </div>
+            </div>
+            {canEdit ? (
+              <a href="#template-form" className="rounded-full border border-blue-100 bg-white px-4 py-2 text-sm font-semibold text-blue-700 shadow-sm transition hover:bg-blue-50">
+                + Add template
+              </a>
+            ) : null}
+          </div>
           {params.templateSaved ? (
-            <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Template saved.</p>
+            <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Template saved.</p>
           ) : null}
           {templates.length > 0 ? (
-            <ul className="mt-3 divide-y divide-slate-100">
+            <ul className="mt-4 grid gap-3 md:grid-cols-3">
               {templates.map((t) => (
-                <li key={t.id} className="flex items-center justify-between gap-3 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{t.title}</p>
+                <li key={t.id} className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600" aria-hidden>🌿</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-slate-900">{t.title}</p>
                     <p className="truncate text-xs text-slate-500">{t.body}</p>
+                    {canEdit ? (
+                      <div className="mt-2 flex gap-2">
+                        <Link href={`/dashboard/composer?templateId=${t.id}#template-form`} className="text-xs font-semibold text-blue-700 hover:underline">Edit</Link>
+                        <form action={deleteCaptionTemplate}>
+                          <input type="hidden" name="templateId" value={t.id} />
+                          <button type="submit" className="text-xs font-semibold text-red-600 hover:underline">Delete</button>
+                        </form>
+                      </div>
+                    ) : null}
                   </div>
-                  {canEdit ? (
-                    <div className="flex shrink-0 gap-2">
-                      <Link href={`/dashboard/composer?templateId=${t.id}`}>
-                        <Button type="button" variant="secondary" className="px-2 py-1 text-xs">Edit</Button>
-                      </Link>
-                      <form action={deleteCaptionTemplate}>
-                        <input type="hidden" name="templateId" value={t.id} />
-                        <Button type="submit" variant="secondary" className="px-2 py-1 text-xs">Delete</Button>
-                      </form>
-                    </div>
-                  ) : null}
+                  <span className="text-slate-400" aria-hidden>···</span>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="mt-2 text-sm text-slate-600">No templates yet — save a series caption below, apply it in one click above.</p>
+            <p className="mt-3 text-sm text-slate-600">No templates yet — save a series caption below, apply it in one click above.</p>
           )}
           {canEdit ? (
-            <form action={saveCaptionTemplate} className="mt-4 space-y-3 border-t border-slate-100 pt-4">
-              <input type="hidden" name="clientId" value={client.id} />
-              {params.templateId ? <input type="hidden" name="templateId" value={params.templateId} /> : null}
-              <div>
-                <Label htmlFor="templateTitle">Template title</Label>
-                <Input id="templateTitle" name="title" required defaultValue={templates.find((t) => t.id === params.templateId)?.title ?? ""} placeholder="e.g. Product offer — standard" />
-              </div>
-              <div>
-                <Label htmlFor="templateBody">Caption body ({"{client}"} {"{website}"} {"{whatsapp}"} placeholders)</Label>
-                <Textarea id="templateBody" name="body" rows={4} required defaultValue={templates.find((t) => t.id === params.templateId)?.body ?? ""} />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+            <details id="template-form" open={!!params.templateId} className="mt-4 border-t border-slate-100 pt-4">
+              <summary className="cursor-pointer text-sm font-semibold text-blue-700">
+                {params.templateId ? "Edit template" : "Add a template"}
+              </summary>
+              <form action={saveCaptionTemplate} className="mt-3 space-y-3">
+                <input type="hidden" name="clientId" value={client.id} />
+                {params.templateId ? <input type="hidden" name="templateId" value={params.templateId} /> : null}
                 <div>
-                  <Label htmlFor="templateHashtags">Hashtags</Label>
-                  <Input id="templateHashtags" name="hashtags" defaultValue={templates.find((t) => t.id === params.templateId)?.hashtags ?? ""} placeholder="#KrishiBazar" />
+                  <Label htmlFor="templateTitle">Template title</Label>
+                  <Input id="templateTitle" name="title" required defaultValue={templates.find((t) => t.id === params.templateId)?.title ?? ""} placeholder="e.g. Product offer — standard" />
                 </div>
                 <div>
-                  <Label htmlFor="templateFirstComment">First comment (optional)</Label>
-                  <Input id="templateFirstComment" name="firstComment" defaultValue={templates.find((t) => t.id === params.templateId)?.firstComment ?? ""} />
+                  <Label htmlFor="templateBody">Caption body ({"{client}"} {"{website}"} {"{whatsapp}"} placeholders)</Label>
+                  <Textarea id="templateBody" name="body" rows={4} required defaultValue={templates.find((t) => t.id === params.templateId)?.body ?? ""} />
                 </div>
-              </div>
-              <Button type="submit">{params.templateId ? "Update template" : "Save template"}</Button>
-            </form>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor="templateHashtags">Hashtags</Label>
+                    <Input id="templateHashtags" name="hashtags" defaultValue={templates.find((t) => t.id === params.templateId)?.hashtags ?? ""} placeholder="#KrishiBazar" />
+                  </div>
+                  <div>
+                    <Label htmlFor="templateFirstComment">First comment (optional)</Label>
+                    <Input id="templateFirstComment" name="firstComment" defaultValue={templates.find((t) => t.id === params.templateId)?.firstComment ?? ""} />
+                  </div>
+                </div>
+                <Button type="submit">{params.templateId ? "Update template" : "Save template"}</Button>
+              </form>
+            </details>
           ) : null}
         </Card>
       ) : null}
 
       <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-slate-900">
-            Posts{client ? ` — ${client.name}` : ""} ({posts.length})
-          </h2>
+        <div id="recent-posts" className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600" aria-hidden>▦</span>
+            <h2 className="text-base font-bold text-slate-900">
+              Recent posts{client ? ` — ${client.name}` : ""} ({posts.length})
+            </h2>
+          </div>
           {initial ? (
             <Link href="/dashboard/composer">
-              <Button type="button" variant="secondary">
-                + New post
-              </Button>
+              <Button type="button" variant="secondary">+ New post</Button>
             </Link>
           ) : null}
         </div>
         {posts.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-600">
-            No posts yet for this client. Create your first draft above.
-          </p>
+          <p className="mt-3 text-sm text-slate-600">No posts yet for this client. Create your first draft above.</p>
         ) : (
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[560px] text-left text-sm">
+            <table className="w-full min-w-[720px] text-left text-sm">
               <thead>
-                <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+                <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
                   <th className="py-2 pr-3 font-semibold">Title</th>
-                  <th className="py-2 pr-3 font-semibold">Client</th>
                   <th className="py-2 pr-3 font-semibold">Destinations</th>
                   <th className="py-2 pr-3 font-semibold">Status</th>
                   <th className="py-2 pr-3 font-semibold">Scheduled ({timezone})</th>
@@ -279,38 +306,43 @@ export default async function ComposerPage({
               <tbody>
                 {posts.map((post) => (
                   <tr key={post.id} className="border-b border-slate-100">
-                    <td className="py-2 pr-3 font-medium text-slate-900">
-                      {post.title}
+                    <td className="py-2.5 pr-3">
+                      <span className="flex items-center gap-3">
+                        {post.postMedia[0]?.media.type === "image" ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={post.postMedia[0].media.url} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                        ) : (
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400" aria-hidden>▣</span>
+                        )}
+                        <span className="font-medium text-slate-900">{post.title}</span>
+                      </span>
                     </td>
-                    <td className="py-2 pr-3 text-slate-600">{post.client.name}</td>
-                    <td className="py-2 pr-3 text-slate-600">
-                      {post._count.destinations}
+                    <td className="py-2.5 pr-3">
+                      <span className="flex gap-1">
+                        {post.destinations.length === 0 ? <span className="text-slate-400">—</span> : null}
+                        {post.destinations.map((d, i) => (
+                          <span key={i} title={d.socialAccount.platform}
+                            className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-extrabold text-white ${d.socialAccount.platform === "facebook" ? "bg-blue-600" : "bg-gradient-to-tr from-amber-500 via-pink-600 to-purple-600"}`}>
+                            {d.socialAccount.platform === "facebook" ? "f" : "◎"}
+                          </span>
+                        ))}
+                      </span>
                     </td>
-                    <td className="py-2 pr-3">
-                      <span
-                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
-                          STATUS_STYLES[post.status] ?? STATUS_STYLES.draft
-                        }`}
-                      >
+                    <td className="py-2.5 pr-3">
+                      <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${STATUS_STYLES[post.status] ?? STATUS_STYLES.draft}`}>
                         {post.status.replace(/_/g, " ")}
                       </span>
                     </td>
-                    <td className="py-2 pr-3 text-slate-600">
-                      {formatDate(post.scheduledAt, timezone)}
-                    </td>
-                    <td className="py-2">
-                      <div className="flex gap-2">
+                    <td className="py-2.5 pr-3 text-slate-600">{formatDate(post.scheduledAt, timezone)}</td>
+                    <td className="py-2.5">
+                      <div className="flex items-center gap-2">
                         <Link href={`/dashboard/composer?postId=${post.id}`}>
-                          <Button type="button" variant="secondary" className="px-2 py-1 text-xs">
-                            Edit
-                          </Button>
+                          <Button type="button" variant="secondary" className="px-3 py-1 text-xs">✎ Edit</Button>
                         </Link>
                         {canEdit ? (
                           <form action={deletePost}>
                             <input type="hidden" name="postId" value={post.id} />
-                            <Button type="submit" variant="secondary" className="px-2 py-1 text-xs">
-                              Delete
-                            </Button>
+                            <Button type="submit" variant="secondary" className="px-2 py-1 text-xs" aria-label={`Delete ${post.title}`}>···</Button>
                           </form>
                         ) : null}
                       </div>
