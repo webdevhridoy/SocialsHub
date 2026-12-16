@@ -6,8 +6,12 @@ import { EDITOR_ROLES, MANAGER_ROLES, getActiveContext } from "@/lib/tenant";
 import { addDaysToDateKey, dateKeyInTimeZone, formatDateTimeInTimeZone } from "@/lib/time";
 import {
   commentModerationAction,
+  conversationModerationAction,
+  replyMessageAction,
   syncCommentsAction,
+  syncMessagesAction,
 } from "@/lib/actions/inbox-actions";
+import { replyWindowState } from "@/lib/messages";
 import { InboxReplyForm } from "@/components/inbox-reply-form";
 import { Button, Card, FieldError, Label } from "@/components/ui/primitives";
 
@@ -89,15 +93,16 @@ function relativeTime(date: Date): string {
 
 type Params = {
   platform?: string; status?: string; lead?: string; q?: string; range?: string;
-  sort?: string; page?: string; commentId?: string; editReply?: string; tab?: string;
+  sort?: string; page?: string; commentId?: string; conversationId?: string; view?: string; editReply?: string; tab?: string;
   error?: string; msg?: string;
 };
 
 /**
  * Comments inbox — exact-design layout: tabs, real stat cards, filters
  * column, comment list with pagination, detail panel with Reply /
- * Internal Note + Quick Replies. Messages/DM is not integrated, so that
- * tab is honestly labelled Coming soon. All counts/charts are real.
+ * Internal Note + Quick Replies. Messages tab = Messenger + IG DM
+ * conversations (sync/webhook, 24h-window reply, unread, resolve).
+ * All counts/charts are real.
  */
 export default async function InboxPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
@@ -123,6 +128,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const range = ["7", "30", "90", "all"].includes(params.range ?? "") ? params.range! : "30";
   const sort = params.sort === "old" ? "old" : "new";
   const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
+  const view = params.view === "messages" ? "messages" : "comments";
   const canEdit = EDITOR_ROLES.includes(membership.role);
   const canManage = MANAGER_ROLES.includes(membership.role);
   const returnParams = { platform, status, lead: leadOnly ? "1" : "", q, range, sort, page: String(page) };
@@ -191,6 +197,45 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       })
     : [];
 
+  const msgPlatform = platform === "facebook" ? "messenger" as const : platform === "instagram" ? "instagram" as const : "";
+  const convWhere = {
+    ...clientWhere,
+    ...(msgPlatform ? { platform: msgPlatform } : {}),
+    ...(status === "open" || status === "resolved" ? { status } : {}),
+    ...(q ? { OR: [
+      { participantName: { contains: q, mode: "insensitive" as const } },
+      { lastMessagePreview: { contains: q, mode: "insensitive" as const } },
+    ] } : {}),
+  };
+  const [convTotal, convUnreadAgg, conversations] = await Promise.all([
+    prisma.conversation.count({ where: clientWhere }),
+    prisma.conversation.aggregate({ where: clientWhere, _sum: { unreadCount: true } }),
+    prisma.conversation.findMany({
+      where: convWhere,
+      include: { socialAccount: { select: { name: true, platform: true } } },
+      orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
+      take: 50,
+    }),
+  ]);
+  const convUnread = convUnreadAgg._sum.unreadCount ?? 0;
+  const selectedConv =
+    conversations.find((c) => c.id === params.conversationId) ??
+    (params.conversationId
+      ? await prisma.conversation.findFirst({
+          where: { ...clientWhere, id: params.conversationId },
+          include: { socialAccount: { select: { name: true, platform: true } } },
+        })
+      : null) ??
+    conversations[0] ?? null;
+  const convMessages = selectedConv
+    ? (await prisma.message.findMany({
+        where: { ...clientWhere, conversationId: selectedConv.id },
+        orderBy: { providerCreatedAt: "desc" },
+        take: 100,
+      })).reverse()
+    : [];
+  const replyWindow = selectedConv ? replyWindowState(selectedConv.lastInboundAt) : null;
+
   // Real last-7-days series in client timezone.
   const todayKey = dateKeyInTimeZone(new Date(), timeZone);
   const dayKeys = Array.from({ length: 7 }, (_, i) => addDaysToDateKey(todayKey, i - 6));
@@ -198,7 +243,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     dayKeys.map((k) => recent.filter((c) => pred(c) && dateKeyInTimeZone(c.providerCreatedAt, timeZone) === k).length);
 
   const href = (over: Partial<Record<string, string>>) => {
-    const merged: Record<string, string> = { ...returnParams, page: String(safePage), commentId: selected?.id ?? "", ...over };
+    const merged: Record<string, string> = { ...returnParams, view: view === "messages" ? "messages" : "", page: String(safePage), commentId: selected?.id ?? "", conversationId: selectedConv?.id ?? "", ...over };
     const s = new URLSearchParams();
     for (const [k, v] of Object.entries(merged)) if (v && !(k === "range" && v === "30") && !(k === "sort" && v === "new") && !(k === "page" && v === "1")) s.set(k, v);
     const qs = s.toString();
@@ -214,6 +259,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       <input type="hidden" name="sort" value={sort} />
       <input type="hidden" name="page" value={safePage} />
       {selected && <input type="hidden" name="commentId" value={selected.id} />}
+      <input type="hidden" name="view" value={view} />
+      {selectedConv && <input type="hidden" name="conversationId" value={selectedConv.id} />}
     </>
   );
 
@@ -238,13 +285,13 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-600 text-xl text-white shadow-sm" aria-hidden>💬</span>
         <div className="min-w-0">
           <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Inbox – {client.name}</h1>
-          <p className="text-sm text-slate-500">Manage comments and leads from your social media channels. · times in {timeZone}</p>
+          <p className="text-sm text-slate-500">Manage comments, Messenger + Instagram messages and leads from your social media channels. · times in {timeZone}</p>
         </div>
-        <form action={syncCommentsAction} className="ml-auto">
+        <form action={view === "messages" ? syncMessagesAction : syncCommentsAction} className="ml-auto">
           <input type="hidden" name="clientId" value={client.id} />
           {hiddenReturn}
           <Button type="submit" disabled={!canManage || accounts.length === 0}
-            title={canManage ? undefined : "Manager role required"}>Sync comments now</Button>
+            title={canManage ? undefined : "Manager role required"}>{view === "messages" ? "Sync messages now" : "Sync comments now"}</Button>
         </form>
       </div>
 
@@ -260,22 +307,176 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-2.5">
-        <Link href={href({ lead: "", page: "1" })}
-          className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold shadow-sm transition ${!leadOnly ? "bg-white text-blue-700 ring-2 ring-blue-500" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-blue-200"}`}>
+        <Link href={href({ view: "", lead: "", page: "1", conversationId: "" })}
+          className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold shadow-sm transition ${view === "comments" && !leadOnly ? "bg-white text-blue-700 ring-2 ring-blue-500" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-blue-200"}`}>
           💬 Comments
-          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${!leadOnly ? "bg-blue-600 text-white" : "bg-blue-50 text-blue-700"}`}>{totalCount}</span>
+          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${view === "comments" && !leadOnly ? "bg-blue-600 text-white" : "bg-blue-50 text-blue-700"}`}>{totalCount}</span>
         </Link>
-        <span title="Messenger / Instagram DM is not integrated yet"
-          className="flex cursor-not-allowed items-center gap-2 rounded-2xl bg-white px-5 py-3 text-sm font-semibold text-slate-400 ring-1 ring-slate-200">
+        <Link href={href({ view: "messages", lead: "", page: "1", commentId: "" })}
+          className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold shadow-sm transition ${view === "messages" ? "bg-white text-blue-700 ring-2 ring-blue-500" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-blue-200"}`}>
           ✈ Messages
-          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-500">Coming soon</span>
-        </span>
-        <Link href={href({ lead: "1", page: "1" })}
-          className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold shadow-sm transition ${leadOnly ? "bg-white text-blue-700 ring-2 ring-blue-500" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-blue-200"}`}>
+          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${view === "messages" ? "bg-blue-600 text-white" : "bg-blue-50 text-blue-700"}`}>{convTotal}</span>
+          {convUnread > 0 && <span className="rounded-full bg-pink-500 px-2 py-0.5 text-xs font-bold text-white">{convUnread} unread</span>}
+        </Link>
+        <Link href={href({ view: "", lead: "1", page: "1", conversationId: "" })}
+          className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold shadow-sm transition ${view === "comments" && leadOnly ? "bg-white text-blue-700 ring-2 ring-blue-500" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-blue-200"}`}>
           👥 Leads
-          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${leadOnly ? "bg-blue-600 text-white" : "bg-blue-50 text-blue-700"}`}>{leadTotal}</span>
+          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${view === "comments" && leadOnly ? "bg-blue-600 text-white" : "bg-blue-50 text-blue-700"}`}>{leadTotal}</span>
         </Link>
       </div>
+
+      {view === "messages" ? (
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+          <Card className="p-0">
+            <div className="space-y-2 border-b border-slate-100 p-3">
+              <form method="get" action="/dashboard/inbox" className="flex items-center gap-2">
+                <input type="hidden" name="view" value="messages" />
+                {platform && <input type="hidden" name="platform" value={platform} />}
+                <input name="q" defaultValue={q} placeholder="Search conversations…"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+                <button type="submit" className="rounded-xl bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700">Search</button>
+              </form>
+              <div className="flex flex-wrap items-center gap-2">
+              {([["", "All"], ["facebook", "Messenger"], ["instagram", "Instagram"]] as const).map(([v, label]) => (
+                <Link key={label} href={href({ view: "messages", platform: v, conversationId: "" })}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset transition ${platform === v ? "bg-blue-600 text-white ring-blue-600" : "bg-white text-slate-600 ring-slate-200 hover:ring-blue-200"}`}>
+                  {label}
+                </Link>
+              ))}
+              {([["", "All status"], ["open", "Open"], ["resolved", "Resolved"]] as const).map(([v, label]) => (
+                <Link key={label} href={href({ view: "messages", status: v, conversationId: "" })}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset transition ${status === v ? "bg-blue-600 text-white ring-blue-600" : "bg-white text-slate-600 ring-slate-200 hover:ring-blue-200"}`}>
+                  {label}
+                </Link>
+              ))}
+              </div>
+            </div>
+            {conversations.length === 0 ? (
+              <p className="p-5 text-sm text-slate-500">
+                No Messenger / Instagram conversations yet.{" "}
+                {accounts.length > 0
+                  ? "Use “Sync messages now” to pull recent conversations from Meta, or wait for webhook messages. Accounts connected before messaging permissions were added must reconnect once (Accounts page)."
+                  : ""}
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-50">
+                {conversations.map((c) => (
+                  <li key={c.id}>
+                    <Link href={href({ view: "messages", conversationId: c.id })}
+                      className={`relative flex gap-3 px-4 py-3.5 transition hover:bg-slate-50 ${selectedConv?.id === c.id ? "bg-blue-50/70" : ""}`}>
+                      {selectedConv?.id === c.id && <span className="absolute inset-y-0 left-0 w-1 bg-blue-600" aria-hidden />}
+                      {c.unreadCount > 0 && <span className="mt-5 h-2 w-2 shrink-0 rounded-full bg-blue-600" aria-label="Unread" />}
+                      <Avatar name={c.participantName} platform={c.platform === "instagram" ? "instagram" : "facebook"} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate font-bold text-slate-900">{c.participantName}</span>
+                          <PlatformIcon platform={c.platform === "instagram" ? "instagram" : "facebook"} />
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                            {c.platform === "instagram" ? "Instagram DM" : "Messenger"}
+                          </span>
+                          {c.unreadCount > 0 && (
+                            <span className="rounded-full bg-pink-500 px-2 py-0.5 text-[11px] font-bold text-white">{c.unreadCount}</span>
+                          )}
+                          <span className="ml-auto shrink-0 text-xs text-slate-400">
+                            {c.lastMessageAt ? relativeTime(c.lastMessageAt) : ""}
+                          </span>
+                        </span>
+                        <span className="mt-0.5 line-clamp-1 block text-sm text-slate-600" lang="bn">
+                          {c.lastMessagePreview || <span className="italic text-slate-400">(no messages synced yet)</span>}
+                        </span>
+                        <span className="mt-1.5 flex items-center gap-2">
+                          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${c.status === "resolved" ? STATUS_BADGE.resolved : STATUS_BADGE.open}`}>
+                            {c.status === "resolved" ? "Resolved" : "Open"}
+                          </span>
+                          <span className="truncate text-xs text-slate-400">{c.socialAccount.name}</span>
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card>
+            {!selectedConv ? (
+              <p className="text-sm text-slate-500">Select a conversation to reply.</p>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <Avatar name={selectedConv.participantName} platform={selectedConv.platform === "instagram" ? "instagram" : "facebook"} size="h-12 w-12 text-lg" />
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-center gap-1.5 font-bold text-slate-900">
+                      <span className="truncate">{selectedConv.participantName}</span>
+                      <PlatformIcon platform={selectedConv.platform === "instagram" ? "instagram" : "facebook"} />
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      {selectedConv.platform === "instagram" ? "Instagram DM" : "Messenger"} · {selectedConv.socialAccount.name}
+                      {selectedConv.lastInboundAt
+                        ? ` · last message from them ${relativeTime(selectedConv.lastInboundAt)}`
+                        : " · no inbound message yet"}
+                    </p>
+                  </div>
+                  {selectedConv.unreadCount > 0 && (
+                    <form action={conversationModerationAction}>
+                      {hiddenReturn}
+                      <button type="submit" name="intent" value="read" disabled={!canEdit}
+                        className="rounded-full bg-slate-100 px-3.5 py-1.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 disabled:opacity-50">
+                        Mark read
+                      </button>
+                    </form>
+                  )}
+                  <form action={conversationModerationAction}>
+                    {hiddenReturn}
+                    <button type="submit" name="intent" value={selectedConv.status === "resolved" ? "reopen" : "resolve"}
+                      disabled={!canEdit}
+                      className="rounded-full bg-blue-50 px-3.5 py-1.5 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50">
+                      {selectedConv.status === "resolved" ? "Reopen" : "Mark as resolved"}
+                    </button>
+                  </form>
+                </div>
+
+                <div className="max-h-[480px] space-y-2 overflow-y-auto pr-1">
+                  {convMessages.length === 0 ? (
+                    <p className="text-sm text-slate-500">No messages stored for this conversation yet — sync messages to pull the thread from Meta.</p>
+                  ) : convMessages.map((m) => (
+                    <div key={m.id} className={m.direction === "outbound" ? "ml-auto max-w-[92%] rounded-2xl rounded-tr-md bg-blue-600 px-4 py-3 text-white" : "max-w-[92%] rounded-2xl rounded-tl-md bg-slate-100 px-4 py-3"}>
+                      <p className="whitespace-pre-wrap text-sm" lang="bn">{m.text || "(attachment)"}</p>
+                      <p className={`mt-1 text-[11px] ${m.direction === "outbound" ? "text-blue-100" : "text-slate-400"}`}>
+                        {m.direction === "outbound" ? (m.senderName ?? selectedConv.socialAccount.name) : selectedConv.participantName}
+                        {" · "}{formatDateTimeInTimeZone(m.providerCreatedAt, timeZone)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {replyWindow && !replyWindow.open && (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800 ring-1 ring-inset ring-amber-100">
+                    {replyWindow.error}
+                  </p>
+                )}
+                {replyWindow?.open && replyWindow.closesAt && (
+                  <p className="text-xs text-slate-400">
+                    Meta 24-hour reply window open until {formatDateTimeInTimeZone(replyWindow.closesAt, timeZone)} ({timeZone}).
+                  </p>
+                )}
+                <form action={replyMessageAction} className="space-y-2">
+                  {hiddenReturn}
+                  <Label htmlFor="messageReplyText">Reply as {selectedConv.socialAccount.name}</Label>
+                  <textarea id="messageReplyText" name="replyText" rows={3} maxLength={2000}
+                    disabled={!canEdit || !replyWindow?.open}
+                    placeholder={replyWindow?.open ? "Write a reply…" : "Reply window closed — see note above"}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50" />
+                  <div className="flex justify-end">
+                    <Button type="submit" disabled={!canEdit || !replyWindow?.open}>Send reply</Button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </Card>
+        </div>
+      ) : (
+      <>
 
       {/* Stat cards — real counts + real 7-day charts */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -513,7 +714,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
           )}
         </Card>
       </div>
-
+      </>
+      )}
     </div>
   );
 }

@@ -29,13 +29,16 @@ email before submitting.
 | `instagram_basic` | Discover the Instagram Business account linked to the Page and read its profile/media list. | Required to attach the correct IG account to a brand and show its media. |
 | `instagram_content_publish` | Publish IG images/Reels scheduled and approved by the user. | Core feature: cross-posting approved content to Instagram. |
 | `instagram_manage_comments` | Read, reply to, and hide IG comments in the unified inbox. | Same moderation workflow as Pages, for the linked IG account. |
+| `pages_messaging` | Read Messenger conversations and reply from the Messages inbox. | Human agents reply to people who messaged the Page first, only inside Meta's 24-hour window (`messaging_type=RESPONSE` enforced in code). No broadcast/unsolicited DMs. |
+| `instagram_manage_messages` | Read Instagram DM conversations and reply from the Messages inbox. | Same human-reply workflow for IG DMs, 24-hour window enforced. No automated/unsolicited messaging. |
 | `read_insights` | Page + post insights for the analytics dashboard and weekly report. | Shows brands their own reach/engagement; read-only. |
 | `instagram_manage_insights` | IG account/media insights for analytics. | Same as above for Instagram; read-only. |
 | `ads_read` | Discover ad accounts and read campaign spend/results. | Shows spend/results next to organic analytics; read-only. |
 | `ads_management` | Create boost campaigns and pause/activate them. | Campaigns are **always created PAUSED** under a workspace budget cap; only the workspace owner/admin can activate, typing the exact daily budget. No auto-spend. |
 
-Not requested: `business_management` (not needed yet — ad accounts are
-discovered via the user token), messaging permissions (no DMs are sent),
+Also requested: `business_management` (discover business-owned Pages),
+`pages_read_user_content`, `pages_manage_metadata` (webhook subscription).
+Not requested:
 `publish_video` beyond Page video via `pages_manage_posts`.
 
 ## How data is handled (reviewer summary)

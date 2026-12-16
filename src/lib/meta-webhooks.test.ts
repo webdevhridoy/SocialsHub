@@ -9,7 +9,7 @@ function mockFetch(
     handler(String(url), init)) as typeof fetch;
 }
 
-test("subscribePageToCommentWebhooks posts subscribed_fields=feed with the Page token", async () => {
+test("subscribePageToCommentWebhooks posts subscribed_fields=feed,messages,messaging_postbacks with the Page token", async () => {
   let seenUrl = "";
   let seenBody = "";
   const result = await subscribePageToCommentWebhooks(
@@ -28,7 +28,7 @@ test("subscribePageToCommentWebhooks posts subscribed_fields=feed with the Page 
     "https://graph.facebook.com/v21.0/123456789/subscribed_apps",
   );
   const params = new URLSearchParams(seenBody);
-  assert.equal(params.get("subscribed_fields"), "feed");
+  assert.equal(params.get("subscribed_fields"), "feed,messages,messaging_postbacks");
   assert.equal(params.get("access_token"), "page-token-abc");
 });
 

@@ -6,6 +6,8 @@ import {
   webhookEventType,
 } from "@/lib/comments";
 import { upsertNormalizedComment } from "@/lib/meta-comments";
+import { parseMessagingWebhookPayload } from "@/lib/messages";
+import { upsertNormalizedMessage } from "@/lib/meta-messages";
 
 /**
  * Meta webhook receiver (M6 comments inbox).
@@ -13,8 +15,9 @@ import { upsertNormalizedComment } from "@/lib/meta-comments";
  * Setup (Meta app dashboard → Webhooks):
  * - Callback URL: https://<your-domain>/api/webhooks/meta
  * - Verify token: the META_WEBHOOK_VERIFY_TOKEN env value
- * - Subscribe the Page object field "feed" and the Instagram object
- *   field "comments". Each Page must also be subscribed to the app
+ * - Subscribe the Page object fields "feed", "messages" and
+ *   "messaging_postbacks", and the Instagram object fields
+ *   "comments" and "messages". Each Page must also be subscribed to the app
  *   (Graph: POST /{page-id}/subscribed_apps) — SocialsHub now does
  *   that automatically on Page connect/reconnect, with an "Enable
  *   comment webhooks" button on Dashboard → Accounts for Pages
@@ -87,6 +90,23 @@ export async function POST(request: NextRequest) {
       });
       if (!account) continue; // not a connected account — ignore
       await upsertNormalizedComment(account, commentEvent.comment);
+    }
+
+    // Messenger + Instagram DM events (entry.messaging). Account is
+    // matched by Page id (messenger) / IG id (instagram); echoes are
+    // stored outbound and dedupe by mid against our own sends.
+    for (const messageEvent of parseMessagingWebhookPayload(payload)) {
+      const account = await prisma.socialAccount.findFirst({
+        where: {
+          platform:
+            messageEvent.platform === "instagram" ? "instagram" : "facebook",
+          externalId: messageEvent.accountExternalId,
+          status: "connected",
+        },
+        select: { id: true, workspaceId: true, clientId: true },
+      });
+      if (!account) continue;
+      await upsertNormalizedMessage(account, messageEvent.message);
     }
 
     await prisma.webhookEvent.update({

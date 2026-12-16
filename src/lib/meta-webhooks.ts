@@ -5,7 +5,8 @@
  * 1. App-level: the `page` object's `feed` field (and the `instagram`
  *    object's `comments` field) enabled in the Meta app dashboard.
  * 2. Per-Page: POST /{page-id}/subscribed_apps with the Page access
- *    token and subscribed_fields=feed (needs pages_manage_metadata,
+ *    token and subscribed_fields=feed,messages,messaging_postbacks
+ * (needs pages_manage_metadata,
  *    already requested at connect). Without this call Meta never
  *    delivers that Page's events, even after App Review/publish.
  *
@@ -16,8 +17,9 @@
  *
  * Instagram: there is no equivalent per-account call we can make with
  * the stored (linked Page) token, so Instagram accounts are not
- * subscribed here. IG comment delivery relies on the app-level
- * Instagram `comments` field subscription in the Meta app dashboard.
+ * subscribed here. IG comment + DM delivery relies on the app-level
+ * Instagram `comments` and `messages` field subscriptions in the
+ * Meta app dashboard.
  */
 
 // Keep in sync with META_GRAPH_VERSION in src/lib/providers/meta.ts
@@ -53,7 +55,7 @@ export async function subscribePageToCommentWebhooks(
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
-          subscribed_fields: "feed",
+          subscribed_fields: "feed,messages,messaging_postbacks",
           access_token: pageAccessToken,
         }).toString(),
         cache: "no-store",

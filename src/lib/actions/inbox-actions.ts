@@ -10,6 +10,10 @@ import {
   syncAccountComments,
 } from "@/lib/meta-comments";
 import {
+  sendConversationReply,
+  syncAccountConversations,
+} from "@/lib/meta-messages";
+import {
   EDITOR_ROLES,
   MANAGER_ROLES,
   getClientForUser,
@@ -28,7 +32,7 @@ import {
 
 function backToInbox(formData: FormData, params: Record<string, string>): never {
   const search = new URLSearchParams();
-  for (const key of ["platform", "status", "lead", "commentId", "q", "range", "sort", "page", "tab"]) {
+  for (const key of ["platform", "status", "lead", "commentId", "conversationId", "view", "q", "range", "sort", "page", "tab"]) {
     const value = String(formData.get(key) ?? "");
     if (value) search.set(key, value);
   }
@@ -356,4 +360,179 @@ export async function savedReplyAction(formData: FormData) {
   });
   revalidatePath("/dashboard/inbox");
   backToInbox(formData, { msg: "Saved reply added." });
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Messages inbox (Messenger + Instagram DM)                           */
+/* ------------------------------------------------------------------ */
+
+async function loadConversationForUser(userId: string, conversationId: string) {
+  return prisma.conversation.findFirst({
+    where: {
+      id: conversationId,
+      workspace: { members: { some: { userId } } },
+    },
+    include: { socialAccount: true },
+  });
+}
+
+/** Sync Messenger + IG DM conversations for the active client. */
+export async function syncMessagesAction(formData: FormData) {
+  const user = await requireUser();
+  const clientId = String(formData.get("clientId") ?? "");
+  const client = await getClientForUser(user.id, clientId);
+  if (!client) throw new Error("Client not found in your workspaces.");
+  await requireWorkspaceMember(user.id, client.workspaceId, MANAGER_ROLES);
+
+  const accounts = await prisma.socialAccount.findMany({
+    where: {
+      workspaceId: client.workspaceId,
+      clientId: client.id,
+      status: "connected",
+    },
+    orderBy: { platform: "asc" },
+  });
+  if (accounts.length === 0) {
+    backToInbox(formData, {
+      view: "messages",
+      error: "No connected accounts for this client. Connect Meta from the Accounts page first.",
+    });
+  }
+
+  // Fault-tolerant per account/platform: one failure never blocks others.
+  const results = [];
+  for (const account of accounts) {
+    results.push(await syncAccountConversations(account));
+  }
+  const conversations = results.reduce((sum, r) => sum + r.conversations, 0);
+  const created = results.reduce((sum, r) => sum + r.created, 0);
+  const failures = results.filter((r) => !r.ok);
+
+  await audit(
+    "message_sync",
+    client.id,
+    failures.length === 0 ? "synced" : "partial",
+    `Message sync for ${client.name}: ${conversations} conversation(s), ${created} new message(s), ${failures.length} account(s) failed.`,
+    {
+      workspaceId: client.workspaceId,
+      clientId: client.id,
+      accounts: results.map((r) => ({
+        name: r.accountName,
+        platform: r.platform,
+        ok: r.ok,
+        conversations: r.conversations,
+        created: r.created,
+        error: r.error ?? null,
+      })),
+    },
+  );
+  revalidatePath("/dashboard/inbox");
+  revalidatePath("/dashboard");
+
+  if (failures.length > 0) {
+    backToInbox(formData, {
+      view: "messages",
+      error: `Message sync finished with errors: ${failures
+        .map((r) => `${r.accountName} (${r.platform}): ${r.error}`)
+        .join(" · ")}`,
+      msg: created > 0 ? `${created} new message(s) synced.` : "",
+    });
+  }
+  backToInbox(formData, {
+    view: "messages",
+    msg: `Synced ${conversations} conversation(s) from ${accounts.length} account(s); ${created} new message(s).`,
+  });
+}
+
+/** Reply in a Messenger / IG DM conversation (24h window enforced). */
+export async function replyMessageAction(formData: FormData) {
+  const user = await requireUser();
+  const conversationId = String(formData.get("conversationId") ?? "");
+  const text = String(formData.get("replyText") ?? "").trim();
+  if (!text) backToInbox(formData, { view: "messages", error: "Write a reply first." });
+  if (text.length > 2000) {
+    backToInbox(formData, { view: "messages", error: "Reply is too long (max 2000 characters)." });
+  }
+
+  const conversation = await loadConversationForUser(user.id, conversationId);
+  if (!conversation) throw new Error("Conversation not found in your workspaces.");
+  await requireWorkspaceMember(user.id, conversation.workspaceId, EDITOR_ROLES);
+
+  const result = await sendConversationReply(
+    conversation.socialAccount,
+    conversation,
+    text,
+  );
+  await audit(
+    "message_reply",
+    conversation.id,
+    result.ok ? "sent" : "failed",
+    result.ok
+      ? `Replied to ${conversation.participantName} on ${conversation.platform} as ${conversation.socialAccount.name}.`
+      : `Message reply failed: ${result.error}`,
+    {
+      workspaceId: conversation.workspaceId,
+      clientId: conversation.clientId,
+      platform: conversation.platform,
+      providerMessageId: result.ok ? (result.providerMessageId ?? null) : null,
+    },
+  );
+  revalidatePath("/dashboard/inbox");
+  revalidatePath("/dashboard");
+  if (!result.ok) {
+    backToInbox(formData, {
+      view: "messages",
+      error: `Reply was not sent: ${result.error}`,
+    });
+  }
+  backToInbox(formData, { view: "messages", msg: "Reply sent." });
+}
+
+/** Resolve / reopen / mark-read one conversation. */
+export async function conversationModerationAction(formData: FormData) {
+  const user = await requireUser();
+  const conversationId = String(formData.get("conversationId") ?? "");
+  const intent = String(formData.get("intent") ?? "");
+
+  const conversation = await loadConversationForUser(user.id, conversationId);
+  if (!conversation) throw new Error("Conversation not found in your workspaces.");
+  await requireWorkspaceMember(user.id, conversation.workspaceId, EDITOR_ROLES);
+
+  if (intent === "resolve" || intent === "reopen") {
+    const resolved = intent === "resolve";
+    await prisma.conversation.update({
+      where: { id: conversation.id },
+      data: {
+        status: resolved ? "resolved" : "open",
+        resolvedAt: resolved ? new Date() : null,
+        ...(resolved ? { unreadCount: 0 } : {}),
+      },
+    });
+    await audit(
+      `conversation_${intent}`,
+      conversation.id,
+      resolved ? "resolved" : "open",
+      `Conversation with ${conversation.participantName} ${resolved ? "resolved" : "reopened"} by ${user.email ?? user.id}.`,
+      { workspaceId: conversation.workspaceId, clientId: conversation.clientId },
+    );
+    revalidatePath("/dashboard/inbox");
+    revalidatePath("/dashboard");
+    backToInbox(formData, {
+      view: "messages",
+      msg: resolved ? "Conversation marked resolved." : "Conversation reopened.",
+    });
+  }
+
+  if (intent === "read") {
+    await prisma.conversation.update({
+      where: { id: conversation.id },
+      data: { unreadCount: 0 },
+    });
+    revalidatePath("/dashboard/inbox");
+    revalidatePath("/dashboard");
+    backToInbox(formData, { view: "messages", msg: "Marked as read." });
+  }
+
+  backToInbox(formData, { view: "messages", error: "Unknown conversation action." });
 }

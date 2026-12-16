@@ -41,7 +41,10 @@ const DIALOG_BASE = `https://www.facebook.com/${META_GRAPH_VERSION}/dialog/oauth
  * pages_read_user_content (read Page comments) and
  * pages_manage_metadata (subscribe Pages to webhooks) were added
  * before the first live connect so no reconnect is needed for them.
- * business_management lets discovery also list Pages owned by a
+ * pages_messaging + instagram_manage_messages power the Messages
+ * inbox (Messenger + IG DM sync/send/webhooks) — accounts connected
+ * before them must reconnect once; the Meta app also needs the
+ * messaging webhook fields subscribed. business_management lets discovery also list Pages owned by a
  * business portfolio (owned_pages/client_pages) — /me/accounts alone
  * misses those (found live 2026-12-14: a business-owned Page granted
  * in OAuth never appeared in the picker). Accounts connected before
@@ -57,6 +60,8 @@ export const META_SCOPES = [
   "instagram_basic",
   "instagram_content_publish",
   "instagram_manage_comments",
+  "pages_messaging",
+  "instagram_manage_messages",
   "read_insights",
   "instagram_manage_insights",
   "ads_read",
@@ -238,6 +243,7 @@ export const metaProvider: SocialProvider = {
       publishReels: true,
       readEngagement: true,
       comments: true, // M6 pages_manage_engagement
+      messages: true, // pages_messaging / instagram_manage_messages
       insights: true, // M7 read_insights / instagram_manage_insights
       ads: true, // M8 ads_read / ads_management
     };

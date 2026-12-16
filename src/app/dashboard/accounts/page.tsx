@@ -365,11 +365,11 @@ export default async function AccountsPage({
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 className="text-base font-extrabold text-slate-900">👥 Social Accounts by Client</h2>
-            <p className="mt-0.5 text-sm text-slate-500">Manage Facebook Pages, Instagram accounts and their Comment Webhooks for each client/brand.</p>
+            <p className="mt-0.5 text-sm text-slate-500">Manage Facebook Pages, Instagram accounts and their comment + message webhooks for each client/brand.</p>
           </div>
           <span className="rounded-xl border border-slate-200 px-3 py-1.5 text-sm text-slate-600">All clients</span>
         </div>
-        <p className="mt-2 text-xs text-slate-500">New/reconnected Pages subscribe to comment webhooks automatically; earlier Pages need <strong>Comment Webhook</strong> once. Instagram webhooks are app-level (Meta dashboard <code>comments</code> field).</p>
+        <p className="mt-2 text-xs text-slate-500">New/reconnected Pages subscribe to comment + message webhooks automatically; earlier Pages need <strong>Webhooks</strong> once. Instagram webhooks are app-level (Meta dashboard <code>comments</code> + <code>messages</code> fields).</p>
         {accounts.length === 0 ? (
           <p className="mt-3 text-sm text-slate-600">No accounts connected yet. Click <strong>Connect Meta Account</strong>, then assign each discovered Page / Instagram account to its brand.</p>
         ) : clients.filter((c) => (accountsByClient.get(c.id) ?? []).length > 0).map((c) => {
@@ -399,7 +399,7 @@ export default async function AccountsPage({
                           <>
                             <a href={`/api/meta/connect?accountId=${account.id}`}><Button type="button" variant="secondary">↻ Reconnect</Button></a>
                             {account.platform === "facebook" && account.status !== "disconnected" ? (
-                              <form action={enableCommentWebhooks}><input type="hidden" name="accountId" value={account.id} /><Button type="submit" variant="secondary">💬 Comment Webhook</Button></form>
+                              <form action={enableCommentWebhooks}><input type="hidden" name="accountId" value={account.id} /><Button type="submit" variant="secondary">💬 Webhooks</Button></form>
                             ) : null}
                             <details className="relative">
                               <summary className="cursor-pointer list-none rounded-full border border-slate-200 px-3 py-2 text-sm font-bold text-slate-600" aria-label={`More actions for ${account.name}`}>···</summary>
@@ -499,7 +499,7 @@ export default async function AccountsPage({
           <h2 className="text-base font-extrabold text-slate-900">📖 Account Setup Guide</h2>
           <p className="mt-0.5 text-sm text-slate-500">Get the most out of your connected accounts.</p>
           <ol className="mt-3 space-y-2 text-sm text-slate-700">
-            {["Connect your Meta account (Facebook & Instagram)", "Enable comment webhooks for real-time comments", "Assign ad accounts to the right client", "Sync regularly to keep data up to date"].map((step, i) => (
+            {["Connect your Meta account (Facebook & Instagram)", "Enable webhooks for real-time comments + messages", "Assign ad accounts to the right client", "Sync regularly to keep data up to date"].map((step, i) => (
               <li key={step} className="flex items-center gap-3 rounded-xl bg-slate-50 px-3 py-2.5"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-700">{i + 1}</span>{step}</li>
             ))}
           </ol>

@@ -39,6 +39,16 @@ Safe route, and the only route SocialsHub uses:
 7. **Comments/inbox:** reply only on our own posts, personalised, human
    approved. No mass unsolicited DMs, no automated engagement on other
    people's content, no follow/unfollow churn.
+7a. **Messenger / Instagram DM (Messages inbox):** official Send API +
+   webhooks only (`pages_messaging`, `instagram_manage_messages`).
+   Replies are human-typed/sent and only inside Meta's **24-hour
+   standard messaging window** after the person's last inbound message
+   (`messaging_type=RESPONSE`); SocialsHub blocks sends outside it
+   instead of using messaging tags. No broadcast, no unsolicited
+   first-contact DMs, no auto-reply bots. Webhook fields: Page
+   `messages` + `messaging_postbacks`, Instagram `messages` (plus
+   per-Page `subscribed_apps`). Unpublished app = own/tester accounts
+   only; customers need App Review for both messaging permissions.
 8. **Ads:** campaigns are always created PAUSED in SocialsHub; activation is
    manual, owner/admin only, with a daily budget cap. Follow Meta Advertising
    Standards (no misleading claims, no before/after, no personal-attribute

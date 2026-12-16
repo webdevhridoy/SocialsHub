@@ -156,6 +156,8 @@ model Workspace {
   media           Media[]
   posts           Post[]
   comments        Comment[]
+  conversations   Conversation[]
+  messages        Message[]
   savedReplies    SavedReply[]
   captionTemplates CaptionTemplate[]
   accountInsights AccountInsightDaily[]
@@ -209,6 +211,8 @@ model Client {
   media           Media[]
   posts           Post[]
   comments        Comment[]
+  conversations   Conversation[]
+  messages        Message[]
   savedReplies    SavedReply[]
   captionTemplates CaptionTemplate[]
   accountInsights AccountInsightDaily[]
@@ -269,6 +273,8 @@ model SocialAccount {
   client          Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
   destinations    PostDestination[]
   comments        Comment[]
+  conversations   Conversation[]
+  messages        Message[]
   accountInsights AccountInsightDaily[]
   postInsights    PostInsight[]
   adAccounts      AdAccount[]
@@ -895,4 +901,90 @@ model CaptionTemplate {
 
   @@index([workspaceId, clientId, title])
   @@map("caption_templates")
+}
+
+
+// ---------- Messages inbox (Messenger + Instagram DM) ----------
+
+enum MessagePlatform {
+  messenger
+  instagram
+}
+
+enum ConversationStatus {
+  open
+  resolved
+}
+
+enum MessageDirection {
+  inbound
+  outbound
+}
+
+// One Messenger / Instagram DM thread for a connected account.
+// participantId is the PSID (Messenger) or IGSID (Instagram) — the
+// recipient id used by the Send API. Webhooks do not carry a stable
+// conversation id, so the tenant-safe identity is
+// (socialAccountId, platform, participantId); providerConversationId
+// is filled in by Graph sync when available.
+model Conversation {
+  id                       String             @id @default(cuid())
+  workspaceId              String
+  clientId                 String
+  socialAccountId          String
+  platform                 MessagePlatform
+  providerConversationId   String?
+  participantId            String
+  participantName          String
+  unreadCount              Int                @default(0)
+  status                   ConversationStatus @default(open)
+  lastMessageAt            DateTime?
+  lastInboundAt            DateTime? // drives Meta's 24-hour reply window
+  lastMessagePreview       String?            @db.Text
+  resolvedAt               DateTime?
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client        Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  messages      Message[]
+
+  @@unique([socialAccountId, platform, participantId])
+  @@index([workspaceId, clientId, status, lastMessageAt])
+  @@index([clientId, platform, unreadCount])
+  @@map("conversations")
+}
+
+// One DM in a conversation. providerMessageId is Meta's mid, unique
+// per connected account, so webhook redeliveries and Graph sync
+// dedupe instead of double-storing. Echoes (messages sent by the
+// Page/IG account itself, e.g. from Business Suite) are outbound.
+model Message {
+  id                String           @id @default(cuid())
+  workspaceId       String
+  clientId          String
+  socialAccountId   String
+  conversationId    String
+  platform          MessagePlatform
+  providerMessageId String
+  direction         MessageDirection
+  senderId          String
+  senderName        String?
+  text              String           @db.Text
+  attachments       Json?
+  isEcho            Boolean          @default(false)
+  providerCreatedAt DateTime
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client        Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  conversation  Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([socialAccountId, providerMessageId])
+  @@index([workspaceId, clientId, providerCreatedAt])
+  @@index([conversationId, providerCreatedAt])
+  @@map("messages")
 }

@@ -267,6 +267,10 @@ export function webhookEventType(payload: unknown): string {
   const entries = Array.isArray(root?.entry) ? root.entry : [];
   for (const rawEntry of entries) {
     const entry = asRecord(rawEntry);
+    if (Array.isArray(entry?.messaging) && entry.messaging.length > 0) {
+      const first = asRecord(entry.messaging[0]);
+      return first?.postback ? `${object}/messaging_postbacks` : `${object}/messages`;
+    }
     const changes = Array.isArray(entry?.changes) ? entry.changes : [];
     for (const rawChange of changes) {
       const field = asString(asRecord(rawChange)?.field);
