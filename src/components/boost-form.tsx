@@ -30,11 +30,13 @@ export function BoostForm({
   capMinor,
   destinations,
   adAccounts,
+  initialDestinationId,
 }: {
   clientId: string;
   capMinor: number;
   destinations: BoostDestinationOption[];
   adAccounts: BoostAdAccountOption[];
+  initialDestinationId?: string;
 }) {
   const [dailyBudget, setDailyBudget] = useState("500");
   const [durationDays, setDurationDays] = useState(7);
@@ -58,7 +60,17 @@ export function BoostForm({
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <Label htmlFor="destinationId">Published post to boost</Label>
-          <select id="destinationId" name="destinationId" required className={selectClass}>
+          <select
+            id="destinationId"
+            name="destinationId"
+            required
+            className={selectClass}
+            defaultValue={
+              initialDestinationId && destinations.some((d) => d.id === initialDestinationId)
+                ? initialDestinationId
+                : destinations[0]?.id
+            }
+          >
             {destinations.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.label}

@@ -28,7 +28,7 @@ import {
 
 function backToInbox(formData: FormData, params: Record<string, string>): never {
   const search = new URLSearchParams();
-  for (const key of ["platform", "status", "lead", "commentId"]) {
+  for (const key of ["platform", "status", "lead", "commentId", "q", "range", "sort", "page", "tab"]) {
     const value = String(formData.get(key) ?? "");
     if (value) search.set(key, value);
   }
@@ -255,6 +255,16 @@ export async function commentModerationAction(formData: FormData) {
     revalidatePath("/dashboard/inbox");
     revalidatePath("/dashboard");
     backToInbox(formData, { msg: isLead ? "Flagged as lead." : "Lead flag removed." });
+  }
+
+  if (intent === "note") {
+    const note = String(formData.get("internalNote") ?? "").trim().slice(0, 2000);
+    await prisma.comment.update({ where: { id: comment.id }, data: { internalNote: note || null } });
+    await audit("comment_note", comment.id, note ? "saved" : "cleared", "Internal note updated (team only).", {
+      workspaceId: comment.workspaceId, clientId: comment.clientId,
+    });
+    revalidatePath("/dashboard/inbox");
+    backToInbox(formData, { msg: "Internal note saved — team only, not sent to Meta.", tab: "note" });
   }
 
   if (intent === "assign") {

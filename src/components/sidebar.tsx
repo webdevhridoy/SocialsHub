@@ -112,20 +112,23 @@ const SECTIONS: Array<{
   items: Array<{ href: string; label: string; icon: string }>;
 }> = [
   {
-    title: "Manage",
+    title: "",
+    items: [{ href: "/dashboard", label: "Dashboard", icon: "home" }],
+  },
+  {
+    title: "Your tools",
     items: [
-      { href: "/dashboard", label: "Dashboard", icon: "home" },
       { href: "/dashboard/clients", label: "Clients", icon: "clients" },
       { href: "/dashboard/calendar", label: "Calendar", icon: "calendar" },
       { href: "/dashboard/composer", label: "Composer", icon: "composer" },
       { href: "/dashboard/media", label: "Media", icon: "media" },
       { href: "/dashboard/inbox", label: "Inbox", icon: "inbox" },
+      { href: "/dashboard/ads", label: "Ads", icon: "ads" },
     ],
   },
   {
-    title: "Grow",
+    title: "Reports",
     items: [
-      { href: "/dashboard/ads", label: "Ads", icon: "ads" },
       { href: "/dashboard/analytics", label: "Analytics", icon: "analytics" },
       { href: "/dashboard/agent", label: "AI Agent", icon: "agent" },
     ],
@@ -142,15 +145,17 @@ const SECTIONS: Array<{
   },
 ];
 
-export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+export function SidebarNav({ onNavigate, switcher }: { onNavigate?: () => void; switcher?: ReactNode }) {
   const pathname = usePathname();
   return (
     <nav className="mt-2">
-      {SECTIONS.map((section) => (
-        <div key={section.title} className="mt-5 first:mt-2">
-          <p className="px-3 text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400">
-            {section.title}
-          </p>
+      {SECTIONS.map((section, sectionIndex) => (
+        <div key={section.title || "main"} className="mt-5 first:mt-1">
+          {section.title ? (
+            <p className="px-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400/90">
+              {section.title}
+            </p>
+          ) : null}
           <div className="mt-1.5 space-y-0.5">
             {section.items.map((item) => {
               const active =
@@ -163,13 +168,13 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                   href={item.href}
                   onClick={onNavigate}
                   aria-current={active ? "page" : undefined}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition ${
+                  className={`flex items-center gap-3 rounded-[10px] px-3 py-[7px] text-[14px] transition ${
                     active
-                      ? "bg-brand-50 font-semibold text-brand-700"
-                      : "font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                      ? "bg-gradient-to-r from-blue-600 to-blue-500 font-semibold text-white shadow-[0_8px_20px_-8px_rgba(37,99,235,0.9)]"
+                      : "font-medium text-slate-300 hover:bg-white/[0.06] hover:text-white"
                   }`}
                 >
-                  <span className={active ? "text-brand-600" : "text-slate-400"}>
+                  <span className={active ? "text-white" : "text-slate-400"}>
                     {ICONS[item.icon]}
                   </span>
                   {item.label}
@@ -177,6 +182,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
               );
             })}
           </div>
+          {sectionIndex === 0 && switcher ? <div className="mt-6">{switcher}</div> : null}
         </div>
       ))}
     </nav>

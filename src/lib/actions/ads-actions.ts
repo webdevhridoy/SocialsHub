@@ -13,6 +13,7 @@ import {
 } from "@/lib/tenant";
 import {
   adAccountVisibleToClient,
+  adAccountsForClientWhere,
   budgetConfirmationMatches,
   buildTargetingSpec,
   formatBDT,
@@ -574,13 +575,14 @@ export async function syncAdInsightsAction(formData: FormData) {
   const { user, client } = await loadClient(formData);
   await requireWorkspaceMember(user.id, client.workspaceId, MANAGER_ROLES);
 
+  // Assigned to this client OR shared with all brands (one card).
   const adAccounts = await prisma.adAccount.findMany({
-    where: { workspaceId: client.workspaceId, clientId: client.id },
+    where: adAccountsForClientWhere(client.workspaceId, client.id),
     include: { socialAccount: true },
   });
   if (adAccounts.length === 0) {
     backTo("/dashboard/ads", {
-      error: "No ad account assigned to this client yet. Sync ad accounts, then assign one.",
+      error: "No ad account assigned to this client or shared with all brands yet. Sync ad accounts, then assign/share one.",
     });
   }
   let rows = 0;

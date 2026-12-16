@@ -44,6 +44,7 @@ const postSchema = z.object({
   firstComment: z.string().trim().max(2000).optional(),
   scheduledAt: z.string().trim().optional(),
   intent: z.enum(["draft", "review", "schedule"]),
+  scheduleMode: z.enum(["publish", "later", "draft"]).optional(),
 });
 
 /** Convert a datetime-local wall time in `timeZone` to a UTC Date. */
@@ -94,6 +95,7 @@ export async function savePost(formData: FormData) {
     firstComment: String(formData.get("firstComment") ?? "") || undefined,
     scheduledAt: String(formData.get("scheduledAt") ?? "") || undefined,
     intent: String(formData.get("intent") ?? "draft"),
+    scheduleMode: String(formData.get("scheduleMode") ?? "") || undefined,
   });
   if (!parsed.success) {
     fail(
@@ -164,9 +166,13 @@ export async function savePost(formData: FormData) {
     scheduledAt = zonedWallTimeToUtc(data.scheduledAt, client.timezone);
     if (!scheduledAt) fail(data.postId, "Invalid scheduled date/time.");
   }
+  if (data.intent === "schedule" && data.scheduleMode === "publish") {
+    // Publish now: due immediately; the publish sweep/cron picks it up.
+    scheduledAt = new Date();
+  }
   if (data.intent === "schedule") {
     if (!scheduledAt) fail(data.postId, "Pick a date and time to schedule this post.");
-    if (scheduledAt.getTime() <= Date.now()) {
+    if (data.scheduleMode !== "publish" && scheduledAt.getTime() <= Date.now()) {
       fail(data.postId, "Scheduled time must be in the future.");
     }
     if (accounts.length === 0) {
