@@ -24,7 +24,7 @@ export function WorkspaceClientSwitcher({
   const [pending, startTransition] = useTransition();
 
   const selectClass =
-    "w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-medium text-slate-800 shadow-sm outline-none transition focus:border-brand-400 focus:bg-white focus:ring-2 focus:ring-brand-100 disabled:opacity-60";
+    "w-full appearance-none rounded-[10px] border border-white/10 bg-white/[0.04] bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2394a3b8%22 stroke-width=%222.4%22%3E%3Cpath d=%22m6 9 6 6 6-6%22/%3E%3C/svg%3E')] bg-[position:right_12px_center] bg-no-repeat px-3 py-[9px] pr-8 text-sm font-medium text-slate-100 outline-none transition hover:bg-white/[0.07] focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60 [&>option]:text-slate-900";
 
   function onWorkspaceChange(next: string) {
     setWorkspaceId(next);
@@ -48,11 +48,11 @@ export function WorkspaceClientSwitcher({
 
   return (
     <div className="space-y-2" aria-busy={pending}>
+      <p className="px-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400/90">
+        Client &amp; brand
+      </p>
       <div>
-        <label
-          htmlFor="switcher-workspace"
-          className="mb-1 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400"
-        >
+        <label htmlFor="switcher-workspace" className="sr-only">
           Workspace
         </label>
         <select
@@ -71,10 +71,7 @@ export function WorkspaceClientSwitcher({
         </select>
       </div>
       <div>
-        <label
-          htmlFor="switcher-client"
-          className="mb-1 block text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400"
-        >
+        <label htmlFor="switcher-client" className="sr-only">
           Client / brand
         </label>
         <select
@@ -93,7 +90,7 @@ export function WorkspaceClientSwitcher({
           ))}
         </select>
       </div>
-      {pending && <p className="px-1 text-xs text-brand-600">Switching… loading page details</p>}
+      {pending && <p className="px-1 text-xs text-blue-300">Switching… loading page details</p>}
     </div>
   );
 }
