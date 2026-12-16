@@ -55,6 +55,7 @@ export async function loadAnalytics(options: {
 
   const periodStartUtc = startOfDayUtc(startKey, timeZone);
   const periodEndUtc = startOfDayUtc(addDaysToDateKey(todayKey, 1), timeZone);
+  const prevPeriodStartUtc = startOfDayUtc(prevStartKey, timeZone);
 
   const [
     dailyRowsRaw,
@@ -63,6 +64,8 @@ export async function loadAnalytics(options: {
     accounts,
     commentsReceived,
     leads,
+    prevCommentsReceived,
+    prevLeads,
     postsPublished,
   ] = await Promise.all([
     prisma.accountInsightDaily.findMany({
@@ -102,6 +105,20 @@ export async function loadAnalytics(options: {
         ...clientWhere,
         isLead: true,
         providerCreatedAt: { gte: periodStartUtc, lt: periodEndUtc },
+      },
+    }),
+    prisma.comment.count({
+      where: {
+        ...clientWhere,
+        parentProviderId: null,
+        providerCreatedAt: { gte: prevPeriodStartUtc, lt: periodStartUtc },
+      },
+    }),
+    prisma.comment.count({
+      where: {
+        ...clientWhere,
+        isLead: true,
+        providerCreatedAt: { gte: prevPeriodStartUtc, lt: periodStartUtc },
       },
     }),
     prisma.postDestination.count({
@@ -147,16 +164,17 @@ export async function loadAnalytics(options: {
 
   // Platform split from daily rows (reach) + post insights (engagement).
   const accountPlatform = new Map(accounts.map((a) => [a.id, a.platform]));
-  const split = new Map<string, { platform: string; reach: number | null; engagement: number }>();
+  const split = new Map<string, { platform: string; reach: number | null; impressions: number | null; engagement: number }>();
   for (const raw of dailyRowsRaw) {
     const platform = accountPlatform.get(raw.socialAccountId) ?? "unknown";
-    const entry = split.get(platform) ?? { platform, reach: null, engagement: 0 };
+    const entry = split.get(platform) ?? { platform, reach: null, impressions: null, engagement: 0 };
     if (raw.reach !== null) entry.reach = (entry.reach ?? 0) + raw.reach;
+    if (raw.impressions !== null) entry.impressions = (entry.impressions ?? 0) + raw.impressions;
     split.set(platform, entry);
   }
   for (const post of postInsights) {
     const platform = post.socialAccount.platform;
-    const entry = split.get(platform) ?? { platform, reach: null, engagement: 0 };
+    const entry = split.get(platform) ?? { platform, reach: null, impressions: null, engagement: 0 };
     entry.engagement += post.engagement;
     split.set(platform, entry);
   }
@@ -177,6 +195,8 @@ export async function loadAnalytics(options: {
     accounts,
     commentsReceived,
     leads,
+    prevCommentsReceived,
+    prevLeads,
     postsPublished,
     hasData: dailyRows.length > 0 || postInsights.length > 0,
   };
