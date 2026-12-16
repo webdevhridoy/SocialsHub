@@ -1,467 +1,519 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import type { CommentStatus, SocialPlatform } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { EDITOR_ROLES, MANAGER_ROLES, getActiveContext } from "@/lib/tenant";
-import { formatDateTimeInTimeZone } from "@/lib/time";
+import { addDaysToDateKey, dateKeyInTimeZone, formatDateTimeInTimeZone } from "@/lib/time";
 import {
   commentModerationAction,
-  savedReplyAction,
   syncCommentsAction,
 } from "@/lib/actions/inbox-actions";
 import { InboxReplyForm } from "@/components/inbox-reply-form";
-import { Button, Card, FieldError, Input, Label, Textarea } from "@/components/ui/primitives";
+import { Button, Card, FieldError, Label } from "@/components/ui/primitives";
 
 export const dynamic = "force-dynamic";
 
-const STATUS_STYLES: Record<string, string> = {
-  open: "bg-amber-100 text-amber-800",
-  replied: "bg-emerald-100 text-emerald-800",
-  hidden: "bg-slate-200 text-slate-500",
-  resolved: "bg-slate-100 text-slate-600",
+const PAGE_SIZE = 6;
+const STATUS_LABEL: Record<string, string> = {
+  open: "Unread", replied: "Replied", hidden: "Hidden", resolved: "Resolved",
+};
+const STATUS_BADGE: Record<string, string> = {
+  open: "bg-blue-50 text-blue-700 ring-blue-100",
+  replied: "bg-slate-100 text-slate-600 ring-slate-200",
+  hidden: "bg-slate-200 text-slate-500 ring-slate-300",
+  resolved: "bg-emerald-50 text-emerald-700 ring-emerald-100",
+};
+const AVATAR_COLORS = [
+  "bg-blue-100 text-blue-700", "bg-pink-100 text-pink-700", "bg-emerald-100 text-emerald-700",
+  "bg-amber-100 text-amber-700", "bg-violet-100 text-violet-700", "bg-cyan-100 text-cyan-700",
+];
+const avatarColor = (name: string) =>
+  AVATAR_COLORS[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_COLORS.length];
+
+function PlatformIcon({ platform, className = "h-4 w-4" }: { platform: string; className?: string }) {
+  if (platform === "instagram")
+    return (
+      <span className={`inline-flex shrink-0 items-center justify-center rounded-[5px] bg-gradient-to-tr from-amber-500 via-pink-500 to-violet-600 text-[9px] font-black text-white ${className}`} aria-label="Instagram">◎</span>
+    );
+  return (
+    <span className={`inline-flex shrink-0 items-center justify-center rounded-full bg-blue-600 text-[10px] font-black lowercase text-white ${className}`} aria-label="Facebook">f</span>
+  );
+}
+
+function Avatar({ name, platform, size = "h-11 w-11 text-base" }: { name: string; platform: string; size?: string }) {
+  return (
+    <span className="relative shrink-0">
+      <span className={`flex items-center justify-center rounded-full font-bold ${avatarColor(name)} ${size}`}>
+        {(name.trim()[0] ?? "?").toUpperCase()}
+      </span>
+      <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-white">
+        <PlatformIcon platform={platform} className="h-4 w-4" />
+      </span>
+    </span>
+  );
+}
+
+/* Real last-7-days mini charts; zero data = flat baseline, never fake waves. */
+function Sparkline({ values, stroke, fill }: { values: number[]; stroke: string; fill: string }) {
+  const w = 120, h = 44, max = Math.max(1, ...values);
+  const pts = values.map((v, i) => [(i / Math.max(1, values.length - 1)) * w, h - 3 - (v / max) * (h - 10)] as const);
+  const line = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-11 w-[110px]" aria-hidden preserveAspectRatio="none">
+      <path d={`${line} L${w},${h} L0,${h} Z`} fill={fill} />
+      <path d={line} fill="none" stroke={stroke} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function MiniBars({ values, color }: { values: number[]; color: string }) {
+  const max = Math.max(1, ...values);
+  return (
+    <div className="flex h-11 w-[110px] items-end gap-[5px]" aria-hidden>
+      {values.map((v, i) => (
+        <div key={i} className="flex-1 rounded-t-[3px]"
+          style={{ height: `${Math.max(14, (v / max) * 100)}%`, backgroundColor: color, opacity: v === 0 ? 0.35 : 0.55 + (v / max) * 0.45 }} />
+      ))}
+    </div>
+  );
+}
+
+function relativeTime(date: Date): string {
+  const mins = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return days < 30 ? `${days}d ago` : `${Math.floor(days / 30)}mo ago`;
+}
+
+type Params = {
+  platform?: string; status?: string; lead?: string; q?: string; range?: string;
+  sort?: string; page?: string; commentId?: string; editReply?: string; tab?: string;
+  error?: string; msg?: string;
 };
 
-const PLATFORM_FILTERS = [
-  { value: "", label: "All platforms" },
-  { value: "facebook", label: "Facebook" },
-  { value: "instagram", label: "Instagram" },
-];
-const STATUS_FILTERS = [
-  { value: "", label: "All statuses" },
-  { value: "open", label: "Open" },
-  { value: "replied", label: "Replied" },
-  { value: "hidden", label: "Hidden" },
-  { value: "resolved", label: "Resolved" },
-];
-
 /**
- * Comments inbox (M6): Facebook + Instagram comments for the active
- * client in one list, with lead flags, reply-as-Page, hide/resolve/
- * assign, saved replies, and manual Graph sync. New comments also
- * arrive via /api/webhooks/meta when webhooks are configured.
+ * Comments inbox — exact-design layout: tabs, real stat cards, filters
+ * column, comment list with pagination, detail panel with Reply /
+ * Internal Note + Quick Replies. Messages/DM is not integrated, so that
+ * tab is honestly labelled Coming soon. All counts/charts are real.
  */
-export default async function InboxPage({
-  searchParams,
-}: {
-  searchParams: Promise<{
-    platform?: string;
-    status?: string;
-    lead?: string;
-    commentId?: string;
-    editReply?: string;
-    error?: string;
-    msg?: string;
-  }>;
-}) {
+export default async function InboxPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
   const { workspace, client, membership } = await getActiveContext();
-
-  if (!workspace || !membership) {
-    return <p className="text-sm text-slate-600">No workspace selected.</p>;
-  }
+  if (!workspace || !membership) return <p className="text-sm text-slate-600">No workspace selected.</p>;
   if (!client) {
     return (
       <div className="space-y-4">
         <h1 className="text-2xl font-extrabold tracking-tight">Inbox</h1>
-        <Card>
-          <p className="text-sm text-slate-600">
-            Add a client first — the inbox shows one brand at a time.{" "}
-            <Link href="/dashboard/clients" className="font-semibold text-brand-700 hover:underline">
-              Go to Clients
-            </Link>
-          </p>
-        </Card>
+        <Card><p className="text-sm text-slate-600">
+          Add a client first — the inbox shows one brand at a time.{" "}
+          <Link href="/dashboard/clients" className="font-semibold text-brand-700 hover:underline">Go to Clients</Link>
+        </p></Card>
       </div>
     );
   }
 
   const timeZone = client.timezone;
-  const platform = PLATFORM_FILTERS.some((f) => f.value === params.platform)
-    ? (params.platform as SocialPlatform | "")
-    : "";
-  const status = STATUS_FILTERS.some((f) => f.value === params.status)
-    ? (params.status as CommentStatus | "")
-    : "";
+  const platform = (["facebook", "instagram"].includes(params.platform ?? "") ? params.platform : "") as SocialPlatform | "";
+  const status = (["open", "replied", "hidden", "resolved"].includes(params.status ?? "") ? params.status : "") as CommentStatus | "";
   const leadOnly = params.lead === "1";
-  const returnParams = { platform, status, lead: leadOnly ? "1" : "" };
+  const q = (params.q ?? "").trim().slice(0, 100);
+  const range = ["7", "30", "90", "all"].includes(params.range ?? "") ? params.range! : "30";
+  const sort = params.sort === "old" ? "old" : "new";
+  const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
   const canEdit = EDITOR_ROLES.includes(membership.role);
   const canManage = MANAGER_ROLES.includes(membership.role);
+  const returnParams = { platform, status, lead: leadOnly ? "1" : "", q, range, sort, page: String(page) };
 
   const clientWhere = { workspaceId: workspace.id, clientId: client.id };
+  const rangeWhere = range === "all" ? {} : { providerCreatedAt: { gte: new Date(Date.now() - Number(range) * 86400000) } };
+  const listWhere = {
+    ...clientWhere, ...rangeWhere,
+    ...(platform ? { provider: platform } : {}),
+    ...(status ? { status } : {}),
+    ...(leadOnly ? { isLead: true } : {}),
+    ...(q ? { OR: [
+      { authorName: { contains: q, mode: "insensitive" as const } },
+      { text: { contains: q, mode: "insensitive" as const } },
+    ] } : {}),
+  };
   const commentInclude = {
     socialAccount: { select: { name: true, platform: true } },
     assignedTo: { select: { name: true, email: true } },
   } as const;
-  const [comments, accounts, savedReplies, members, openCount, leadCount] =
+
+  const since7 = new Date(Date.now() - 7 * 86400000);
+  const [totalCount, filteredCount, statusGroups, platformGroups, leadTotal, accounts, savedReplies, members, recent] =
     await Promise.all([
-      prisma.comment.findMany({
-        where: {
-          ...clientWhere,
-          ...(platform ? { provider: platform } : {}),
-          ...(status ? { status } : {}),
-          ...(leadOnly ? { isLead: true } : {}),
-        },
-        include: commentInclude,
-        orderBy: { providerCreatedAt: "desc" },
-        take: 100,
-      }),
+      prisma.comment.count({ where: clientWhere }),
+      prisma.comment.count({ where: listWhere }),
+      prisma.comment.groupBy({ by: ["status"], where: clientWhere, _count: true }),
+      prisma.comment.groupBy({ by: ["provider"], where: clientWhere, _count: true }),
+      prisma.comment.count({ where: { ...clientWhere, isLead: true } }),
       prisma.socialAccount.findMany({
         where: { ...clientWhere, status: "connected" },
-        select: { id: true, name: true, platform: true, lastSyncedAt: true },
-        orderBy: { platform: "asc" },
+        select: { id: true, name: true, platform: true }, orderBy: { platform: "asc" },
       }),
-      prisma.savedReply.findMany({
-        where: clientWhere,
-        orderBy: [{ category: "asc" }, { title: "asc" }],
-      }),
+      prisma.savedReply.findMany({ where: clientWhere, orderBy: [{ category: "asc" }, { title: "asc" }] }),
       prisma.workspaceMember.findMany({
         where: { workspaceId: workspace.id },
         include: { user: { select: { id: true, name: true, email: true } } },
         orderBy: { createdAt: "asc" },
       }),
-      prisma.comment.count({ where: { ...clientWhere, status: "open" } }),
-      prisma.comment.count({
-        where: { ...clientWhere, isLead: true, status: "open" },
+      prisma.comment.findMany({
+        where: { ...clientWhere, providerCreatedAt: { gte: since7 } },
+        select: { providerCreatedAt: true, status: true, isLead: true },
       }),
     ]);
+  const byStatus = Object.fromEntries(statusGroups.map((g) => [g.status, g._count]));
+  const byPlatform = Object.fromEntries(platformGroups.map((g) => [g.provider, g._count]));
+  const unread = byStatus.open ?? 0;
 
+  const totalPages = Math.max(1, Math.ceil(filteredCount / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const comments = await prisma.comment.findMany({
+    where: listWhere, include: commentInclude,
+    orderBy: { providerCreatedAt: sort === "old" ? "asc" : "desc" },
+    skip: (safePage - 1) * PAGE_SIZE, take: PAGE_SIZE,
+  });
   const selected =
     comments.find((c) => c.id === params.commentId) ??
     (params.commentId
-      ? await prisma.comment.findFirst({
-          where: { ...clientWhere, id: params.commentId },
-          include: commentInclude,
-        })
+      ? await prisma.comment.findFirst({ where: { ...clientWhere, id: params.commentId }, include: commentInclude })
       : null) ??
-    comments[0] ??
-    null;
-
+    comments[0] ?? null;
   const threadReplies = selected
     ? await prisma.comment.findMany({
-        where: {
-          ...clientWhere,
-          socialAccountId: selected.socialAccountId,
-          parentProviderId: selected.providerCommentId,
-        },
+        where: { ...clientWhere, socialAccountId: selected.socialAccountId, parentProviderId: selected.providerCommentId },
         orderBy: { providerCreatedAt: "asc" },
       })
     : [];
 
-  const href = (overrides: Partial<typeof returnParams & { commentId: string }>) => {
-    const search = new URLSearchParams();
-    const merged = { ...returnParams, commentId: selected?.id ?? "", ...overrides };
-    for (const [key, value] of Object.entries(merged)) {
-      if (value) search.set(key, value);
-    }
-    const query = search.toString();
-    return query ? `/dashboard/inbox?${query}` : "/dashboard/inbox";
+  // Real last-7-days series in client timezone.
+  const todayKey = dateKeyInTimeZone(new Date(), timeZone);
+  const dayKeys = Array.from({ length: 7 }, (_, i) => addDaysToDateKey(todayKey, i - 6));
+  const series = (pred: (c: (typeof recent)[number]) => boolean) =>
+    dayKeys.map((k) => recent.filter((c) => pred(c) && dateKeyInTimeZone(c.providerCreatedAt, timeZone) === k).length);
+
+  const href = (over: Partial<Record<string, string>>) => {
+    const merged: Record<string, string> = { ...returnParams, page: String(safePage), commentId: selected?.id ?? "", ...over };
+    const s = new URLSearchParams();
+    for (const [k, v] of Object.entries(merged)) if (v && !(k === "range" && v === "30") && !(k === "sort" && v === "new") && !(k === "page" && v === "1")) s.set(k, v);
+    const qs = s.toString();
+    return qs ? `/dashboard/inbox?${qs}` : "/dashboard/inbox";
   };
-  const pill = (active: boolean) =>
-    `rounded-full px-3 py-1 text-sm font-medium ${
-      active ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-    }`;
-  const editingReply = savedReplies.find((r) => r.id === params.editReply) ?? null;
   const hiddenReturn = (
     <>
       <input type="hidden" name="platform" value={platform} />
       <input type="hidden" name="status" value={status} />
       <input type="hidden" name="lead" value={returnParams.lead} />
+      <input type="hidden" name="q" value={q} />
+      <input type="hidden" name="range" value={range} />
+      <input type="hidden" name="sort" value={sort} />
+      <input type="hidden" name="page" value={safePage} />
       {selected && <input type="hidden" name="commentId" value={selected.id} />}
     </>
   );
 
+  const stats: { label: string; value: number; chip: string; icon: ReactNode; chart: ReactNode; href: string }[] = [
+    { label: "Total Comments", value: totalCount, chip: "bg-blue-50 text-blue-600", icon: "💬",
+      chart: <Sparkline values={series(() => true)} stroke="#3b82f6" fill="rgba(59,130,246,0.14)" />, href: href({ status: "", lead: "", page: "1" }) },
+    { label: "Unread", value: unread, chip: "bg-pink-50 text-pink-500", icon: "●",
+      chart: <Sparkline values={series((c) => c.status === "open")} stroke="#ec4899" fill="rgba(236,72,153,0.14)" />, href: href({ status: "open", lead: "", page: "1" }) },
+    { label: "Resolved", value: byStatus.resolved ?? 0, chip: "bg-emerald-50 text-emerald-600", icon: "✓",
+      chart: <Sparkline values={series((c) => c.status === "resolved")} stroke="#10b981" fill="rgba(16,185,129,0.14)" />, href: href({ status: "resolved", lead: "", page: "1" }) },
+    { label: "Leads", value: leadTotal, chip: "bg-violet-50 text-violet-600", icon: "👥",
+      chart: <MiniBars values={series((c) => c.isLead)} color="#a78bfa" />, href: href({ lead: "1", status: "", page: "1" }) },
+  ];
+
+  const filterRow = (active: boolean) =>
+    `flex items-center gap-2 rounded-xl px-3 py-2 text-sm transition ${active ? "bg-blue-50 font-semibold text-blue-700 ring-1 ring-inset ring-blue-100" : "text-slate-600 hover:bg-slate-50"}`;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">Inbox · {client.name}</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            {openCount} open · {leadCount} open lead{leadCount === 1 ? "" : "s"} ·{" "}
-            {accounts.length} connected account{accounts.length === 1 ? "" : "s"} · times in{" "}
-            {timeZone}
-          </p>
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center gap-4">
+        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-600 text-xl text-white shadow-sm" aria-hidden>💬</span>
+        <div className="min-w-0">
+          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Inbox – {client.name}</h1>
+          <p className="text-sm text-slate-500">Manage comments and leads from your social media channels. · times in {timeZone}</p>
         </div>
-        <form action={syncCommentsAction}>
+        <form action={syncCommentsAction} className="ml-auto">
           <input type="hidden" name="clientId" value={client.id} />
           {hiddenReturn}
           <Button type="submit" disabled={!canManage || accounts.length === 0}
-            title={canManage ? undefined : "Manager role required"}>
-            Sync comments now
-          </Button>
+            title={canManage ? undefined : "Manager role required"}>Sync comments now</Button>
         </form>
       </div>
 
       <FieldError message={params.error} />
-      {params.msg && (
-        <p className="rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-800">{params.msg}</p>
-      )}
-
+      {params.msg && <p className="rounded-xl bg-blue-50 px-3 py-2 text-sm text-blue-800">{params.msg}</p>}
       {accounts.length === 0 && (
-        <Card>
-          <p className="text-sm text-slate-600">
-            No connected Facebook/Instagram accounts for {client.name} yet.{" "}
-            <Link href="/dashboard/accounts" className="font-semibold text-brand-700 hover:underline">
-              Connect Meta
-            </Link>{" "}
-            — accounts connected before the comments update should reconnect once to grant
-            comment permissions.
-          </p>
-        </Card>
+        <Card><p className="text-sm text-slate-600">
+          No connected Facebook/Instagram accounts for {client.name} yet.{" "}
+          <Link href="/dashboard/accounts" className="font-semibold text-brand-700 hover:underline">Connect Meta</Link>{" "}
+          — accounts connected before the comments update should reconnect once to grant comment permissions.
+        </p></Card>
       )}
 
-      <div className="flex flex-wrap gap-2">
-        {PLATFORM_FILTERS.map((f) => (
-          <Link key={f.value || "all"} href={href({ platform: f.value as SocialPlatform | "" })} className={pill(platform === f.value)}>
-            {f.label}
-          </Link>
-        ))}
-        <span className="mx-1 hidden border-l border-slate-200 sm:block" />
-        {STATUS_FILTERS.map((f) => (
-          <Link key={f.value || "all"} href={href({ status: f.value as CommentStatus | "" })} className={pill(status === f.value)}>
-            {f.label}
-          </Link>
-        ))}
-        <Link href={href({ lead: leadOnly ? "" : "1" })} className={pill(leadOnly)}>
-          Leads only
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2.5">
+        <Link href={href({ lead: "", page: "1" })}
+          className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold shadow-sm transition ${!leadOnly ? "bg-white text-blue-700 ring-2 ring-blue-500" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-blue-200"}`}>
+          💬 Comments
+          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${!leadOnly ? "bg-blue-600 text-white" : "bg-blue-50 text-blue-700"}`}>{totalCount}</span>
+        </Link>
+        <span title="Messenger / Instagram DM is not integrated yet"
+          className="flex cursor-not-allowed items-center gap-2 rounded-2xl bg-white px-5 py-3 text-sm font-semibold text-slate-400 ring-1 ring-slate-200">
+          ✈ Messages
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-500">Coming soon</span>
+        </span>
+        <Link href={href({ lead: "1", page: "1" })}
+          className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold shadow-sm transition ${leadOnly ? "bg-white text-blue-700 ring-2 ring-blue-500" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-blue-200"}`}>
+          👥 Leads
+          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${leadOnly ? "bg-blue-600 text-white" : "bg-blue-50 text-blue-700"}`}>{leadTotal}</span>
         </Link>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[1fr_420px]">
+      {/* Stat cards — real counts + real 7-day charts */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map((s) => (
+          <Link key={s.label} href={s.href} title="Chart: real last 7 days"
+            className="flex items-end justify-between gap-2 rounded-[18px] border border-white/80 bg-white p-5 shadow-[0_18px_40px_-24px_rgba(30,64,175,0.35)] transition hover:-translate-y-0.5">
+            <div>
+              <span className={`mb-2 flex h-10 w-10 items-center justify-center rounded-xl text-base ${s.chip}`} aria-hidden>{s.icon}</span>
+              <p className="text-[26px] font-extrabold leading-none text-slate-900">{s.value}</p>
+              <p className="mt-1 text-sm text-slate-500">{s.label}</p>
+            </div>
+            {s.chart}
+          </Link>
+        ))}
+      </div>
+
+      {/* Filters / List / Detail */}
+      <div className="grid items-start gap-5 xl:grid-cols-[230px_minmax(0,1fr)_minmax(0,1.05fr)]">
+        <Card className="p-4">
+          <h2 className="text-base font-bold text-slate-900">Filters</h2>
+          <p className="mb-1.5 mt-4 text-sm font-bold text-slate-800">Status</p>
+          <div className="space-y-0.5">
+            <Link href={href({ status: "", page: "1" })} className={filterRow(!status)}>
+              <span aria-hidden>💬</span> All Comments <span className="ml-auto text-xs text-slate-400">{totalCount}</span>
+            </Link>
+            {(["open", "replied", "hidden", "resolved"] as const).map((st) => (
+              <Link key={st} href={href({ status: st, page: "1" })} className={filterRow(status === st)}>
+                <span aria-hidden>{st === "open" ? "🔴" : st === "replied" ? "↩" : st === "hidden" ? "🙈" : "✅"}</span>
+                {STATUS_LABEL[st]} <span className="ml-auto text-xs text-slate-400">{byStatus[st] ?? 0}</span>
+              </Link>
+            ))}
+          </div>
+          <p className="mb-1.5 mt-5 text-sm font-bold text-slate-800">Platform</p>
+          <div className="space-y-0.5">
+            <Link href={href({ platform: "facebook", page: "1" })} className={filterRow(platform === "facebook")}>
+              <PlatformIcon platform="facebook" /> Facebook <span className="ml-auto text-xs text-slate-400">{byPlatform.facebook ?? 0}</span>
+            </Link>
+            <Link href={href({ platform: "instagram", page: "1" })} className={filterRow(platform === "instagram")}>
+              <PlatformIcon platform="instagram" /> Instagram <span className="ml-auto text-xs text-slate-400">{byPlatform.instagram ?? 0}</span>
+            </Link>
+            <Link href={href({ platform: "", page: "1" })} className={filterRow(!platform)}>
+              <span aria-hidden>▦</span> All Platforms <span className="ml-auto text-xs text-slate-400">{totalCount}</span>
+            </Link>
+          </div>
+          <p className="mb-1.5 mt-5 text-sm font-bold text-slate-800">Date Range</p>
+          <div className="flex flex-wrap gap-1.5">
+            {([["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["all", "All time"]] as const).map(([v, label]) => (
+              <Link key={v} href={href({ range: v, page: "1" })}
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset transition ${range === v ? "bg-blue-600 text-white ring-blue-600" : "bg-white text-slate-600 ring-slate-200 hover:ring-blue-200"}`}>
+                {label}
+              </Link>
+            ))}
+          </div>
+          <Link href="/dashboard/inbox"
+            className="mt-5 flex items-center justify-center gap-2 rounded-xl bg-blue-50 px-3 py-2.5 text-sm font-semibold text-blue-700 transition hover:bg-blue-100">
+            ↻ Clear Filters
+          </Link>
+        </Card>
+
         <Card className="p-0">
+          <form method="get" action="/dashboard/inbox" className="flex items-center gap-2 border-b border-slate-100 p-3">
+            {platform && <input type="hidden" name="platform" value={platform} />}
+            {status && <input type="hidden" name="status" value={status} />}
+            {leadOnly && <input type="hidden" name="lead" value="1" />}
+            {range !== "30" && <input type="hidden" name="range" value={range} />}
+            <div className="relative flex-1">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden>⌕</span>
+              <input name="q" defaultValue={q} placeholder="Search comments…"
+                className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm shadow-sm outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+            </div>
+            <select name="sort" defaultValue={sort} aria-label="Sort comments"
+              className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-sm shadow-sm outline-none focus:border-blue-400">
+              <option value="new">Newest first</option>
+              <option value="old">Oldest first</option>
+            </select>
+            <button type="submit" className="rounded-xl bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700">Search</button>
+          </form>
+
           {comments.length === 0 ? (
-            <p className="p-5 text-sm text-slate-600">
+            <p className="p-5 text-sm text-slate-500">
               No comments match these filters.{" "}
-              {accounts.length > 0
-                ? "Use “Sync comments now” to pull recent comments from Meta, or wait for webhooks."
-                : ""}
+              {accounts.length > 0 ? "Use “Sync comments now” to pull recent comments from Meta, or wait for webhooks." : ""}
             </p>
           ) : (
-            <ul className="divide-y divide-slate-100">
-              {comments.map((comment) => (
-                <li key={comment.id}>
-                  <Link
-                    href={href({ commentId: comment.id })}
-                    className={`block px-5 py-3.5 hover:bg-slate-50 ${
-                      selected?.id === comment.id ? "bg-brand-50/60" : ""
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-slate-800">{comment.authorName}</span>
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
-                        {comment.provider === "facebook" ? "FB" : "IG"} · {comment.socialAccount.name}
-                      </span>
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_STYLES[comment.status]}`}>
-                        {comment.status}
-                      </span>
-                      {comment.isLead && (
-                        <span className="rounded-full bg-orange-100 px-2 py-0.5 text-xs font-bold text-orange-800">
-                          Lead{comment.leadReason ? `: ${comment.leadReason}` : ""}
+            <ul className="divide-y divide-slate-50">
+              {comments.map((c) => (
+                <li key={c.id}>
+                  <Link href={href({ commentId: c.id })}
+                    className={`relative flex gap-3 px-4 py-3.5 transition hover:bg-slate-50 ${selected?.id === c.id ? "bg-blue-50/70" : ""}`}>
+                    {selected?.id === c.id && <span className="absolute inset-y-0 left-0 w-1 bg-blue-600" aria-hidden />}
+                    {c.status === "open" && <span className="mt-5 h-2 w-2 shrink-0 rounded-full bg-blue-600" aria-label="Unread" />}
+                    <Avatar name={c.authorName} platform={c.provider} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-bold text-slate-900">{c.authorName}</span>
+                        <PlatformIcon platform={c.provider} />
+                        {c.isLead && <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-800">Lead</span>}
+                        <span className="ml-auto shrink-0 text-xs text-slate-400" title={formatDateTimeInTimeZone(c.providerCreatedAt, timeZone)}>
+                          {relativeTime(c.providerCreatedAt)}
                         </span>
-                      )}
-                      <span className="ml-auto text-xs text-slate-500">
-                        {formatDateTimeInTimeZone(comment.providerCreatedAt, timeZone)}
                       </span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-sm text-slate-700" lang="bn">
-                      {comment.text || <span className="italic text-slate-400">(no text)</span>}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Post {comment.providerPostId}
-                      {comment.assignedTo
-                        ? ` · assigned to ${comment.assignedTo.name ?? comment.assignedTo.email}`
-                        : ""}
-                    </p>
+                      <span className="mt-0.5 line-clamp-1 block text-sm text-slate-600" lang="bn">
+                        {c.text || <span className="italic text-slate-400">(no text)</span>}
+                      </span>
+                      <span className="mt-1.5 flex items-center gap-2">
+                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${STATUS_BADGE[c.status]}`}>
+                          {STATUS_LABEL[c.status]}
+                        </span>
+                        <span className="truncate text-xs text-slate-400">
+                          {c.socialAccount.name}
+                          {c.assignedTo ? ` · ${c.assignedTo.name ?? c.assignedTo.email}` : ""}
+                        </span>
+                      </span>
+                    </span>
                   </Link>
                 </li>
               ))}
             </ul>
           )}
+
+          <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-sm text-slate-500">
+            <span>
+              {filteredCount === 0 ? "Showing 0" : `Showing ${(safePage - 1) * PAGE_SIZE + 1}–${Math.min(safePage * PAGE_SIZE, filteredCount)} of ${filteredCount}`}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Link aria-disabled={safePage <= 1} href={href({ page: String(Math.max(1, safePage - 1)) })}
+                className={`rounded-lg px-2.5 py-1.5 ring-1 ring-slate-200 ${safePage <= 1 ? "pointer-events-none opacity-40" : "hover:bg-slate-50"}`}>‹</Link>
+              {Array.from({ length: totalPages }, (_, i) => i + 1)
+                .filter((n) => n === 1 || n === totalPages || Math.abs(n - safePage) <= 1)
+                .map((n, i, arr) => (
+                  <span key={n} className="flex items-center gap-1.5">
+                    {i > 0 && arr[i - 1] < n - 1 && <span className="text-slate-300">…</span>}
+                    <Link href={href({ page: String(n) })}
+                      className={`rounded-lg px-3 py-1.5 font-semibold ${n === safePage ? "bg-blue-600 text-white" : "ring-1 ring-slate-200 hover:bg-slate-50"}`}>{n}</Link>
+                  </span>
+                ))}
+              <Link aria-disabled={safePage >= totalPages} href={href({ page: String(Math.min(totalPages, safePage + 1)) })}
+                className={`rounded-lg px-2.5 py-1.5 ring-1 ring-slate-200 ${safePage >= totalPages ? "pointer-events-none opacity-40" : "hover:bg-slate-50"}`}>›</Link>
+            </span>
+          </div>
         </Card>
 
-        <div className="space-y-6">
-          <Card>
-            {!selected ? (
-              <p className="text-sm text-slate-600">Select a comment to reply.</p>
-            ) : (
-              <div className="space-y-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-bold">{selected.authorName}</h2>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
-                      {selected.provider === "facebook" ? "Facebook" : "Instagram"} ·{" "}
-                      {selected.socialAccount.name}
-                    </span>
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_STYLES[selected.status]}`}>
-                      {selected.status}
-                    </span>
-                    {selected.isLead && (
-                      <span className="rounded-full bg-orange-100 px-2 py-0.5 text-xs font-bold text-orange-800">
-                        Lead
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {formatDateTimeInTimeZone(selected.providerCreatedAt, timeZone)} · post{" "}
-                    {selected.providerPostId}
-                    {selected.permalink && (
-                      <>
-                        {" · "}
-                        <a href={selected.permalink} target="_blank" rel="noreferrer"
-                          className="font-semibold text-brand-700 hover:underline">
-                          View on Meta ↗
-                        </a>
-                      </>
-                    )}
+        <Card>
+          {!selected ? (
+            <p className="text-sm text-slate-500">Select a comment to reply.</p>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <Avatar name={selected.authorName} platform={selected.provider} size="h-12 w-12 text-lg" />
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-1.5 font-bold text-slate-900">
+                    <span className="truncate">{selected.authorName}</span>
+                    <PlatformIcon platform={selected.provider} />
+                    {selected.isLead && <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-800">Lead{selected.leadReason ? `: ${selected.leadReason}` : ""}</span>}
                   </p>
-                  <p className="mt-3 whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-sm text-slate-800" lang="bn">
-                    {selected.text || "(no text)"}
+                  <p className="text-xs text-slate-400">
+                    {relativeTime(selected.providerCreatedAt)} · {formatDateTimeInTimeZone(selected.providerCreatedAt, timeZone)} · {selected.socialAccount.name}
                   </p>
-                  {threadReplies.length > 0 && (
-                    <ul className="mt-3 space-y-2 border-l-2 border-brand-100 pl-3">
-                      {threadReplies.map((reply) => (
-                        <li key={reply.id} className="text-sm">
-                          <span className="font-semibold">{reply.authorName}</span>{" "}
-                          <span className="text-xs text-slate-500">
-                            {formatDateTimeInTimeZone(reply.providerCreatedAt, timeZone)}
-                          </span>
-                          <p className="whitespace-pre-wrap text-slate-700" lang="bn">{reply.text}</p>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                 </div>
-
-                <InboxReplyForm
-                  commentId={selected.id}
-                  savedReplies={savedReplies.map((r) => ({
-                    id: r.id, title: r.title, body: r.body, category: r.category,
-                  }))}
-                  canReply={canEdit}
-                  returnParams={returnParams}
-                />
-
-                <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-                  {(
-                    [
-                      { intent: selected.status === "resolved" ? "reopen" : "resolve",
-                        label: selected.status === "resolved" ? "Reopen" : "Resolve",
-                        disabled: !canEdit },
-                      { intent: "lead",
-                        label: selected.isLead ? "Remove lead flag" : "Flag as lead",
-                        disabled: !canEdit },
-                      { intent: "hide", label: "Hide comment",
-                        disabled: !canManage || selected.status === "hidden" },
-                    ] as const
-                  ).map((action) => (
-                    <form key={action.intent} action={commentModerationAction}>
-                      {hiddenReturn}
-                      <Button type="submit" name="intent" value={action.intent}
-                        variant="secondary" disabled={action.disabled}
-                        title={action.intent === "hide" && !canManage ? "Manager role required" : undefined}>
-                        {action.label}
-                      </Button>
-                    </form>
-                  ))}
-                </div>
-
-                <form action={commentModerationAction} className="flex items-end gap-2">
+                <form action={commentModerationAction}>
                   {hiddenReturn}
-                  <div className="flex-1">
-                    <Label htmlFor="assigneeId">Assign to</Label>
-                    <select id="assigneeId" name="assigneeId"
-                      defaultValue={selected.assignedToId ?? ""}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-                      <option value="">Unassigned</option>
-                      {members.map((member) => (
-                        <option key={member.user.id} value={member.user.id}>
-                          {member.user.name ?? member.user.email} ({member.role})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <Button type="submit" name="intent" value="assign" variant="secondary" disabled={!canEdit}>
-                    Assign
-                  </Button>
+                  <button type="submit" name="intent" value={selected.status === "resolved" ? "reopen" : "resolve"}
+                    disabled={!canEdit}
+                    className="rounded-full bg-blue-50 px-3.5 py-1.5 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50">
+                    {selected.status === "resolved" ? "Reopen" : "Mark as resolved"}
+                  </button>
                 </form>
+                <details className="relative">
+                  <summary className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-full text-slate-500 ring-1 ring-slate-200 hover:bg-slate-50" aria-label="More actions">···</summary>
+                  <div className="absolute right-0 z-10 mt-2 w-52 space-y-1 rounded-2xl border border-slate-100 bg-white p-2 shadow-lg">
+                    {selected.permalink && (
+                      <a href={selected.permalink} target="_blank" rel="noreferrer"
+                        className="block rounded-xl px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">View on Meta ↗</a>
+                    )}
+                    <form action={commentModerationAction}>
+                      {hiddenReturn}
+                      <button type="submit" name="intent" value="lead" disabled={!canEdit}
+                        className="w-full rounded-xl px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                        {selected.isLead ? "Remove lead flag" : "Flag as lead"}
+                      </button>
+                    </form>
+                    <form action={commentModerationAction}>
+                      {hiddenReturn}
+                      <button type="submit" name="intent" value="hide"
+                        disabled={!canManage || selected.status === "hidden"}
+                        title={!canManage ? "Manager role required" : undefined}
+                        className="w-full rounded-xl px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50 disabled:opacity-50">
+                        Hide comment
+                      </button>
+                    </form>
+                  </div>
+                </details>
               </div>
-            )}
-          </Card>
 
-          <Card>
-            <h2 className="text-lg font-bold">Saved replies</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Templates for {client.name}. Keep them honest — never promise a price you
-              have not confirmed.
-            </p>
-            {savedReplies.length > 0 && (
-              <ul className="mt-3 divide-y divide-slate-100">
-                {savedReplies.map((reply) => (
-                  <li key={reply.id} className="py-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold">
-                        {reply.category ? `${reply.category}: ` : ""}{reply.title}
-                      </p>
-                      <span className="flex items-center gap-2 text-xs font-semibold">
-                        <Link
-                          href={`/dashboard/inbox?${new URLSearchParams({
-                            ...Object.fromEntries(Object.entries(returnParams).filter(([, v]) => v)),
-                            ...(selected ? { commentId: selected.id } : {}),
-                            editReply: reply.id,
-                          }).toString()}`}
-                          className="text-brand-700 hover:underline">
-                          Edit
-                        </Link>
-                        <form action={savedReplyAction}>
-                          <input type="hidden" name="clientId" value={client.id} />
-                          <input type="hidden" name="savedReplyId" value={reply.id} />
-                          {hiddenReturn}
-                          <button type="submit" name="intent" value="delete" disabled={!canManage}
-                            className="text-red-600 hover:underline disabled:opacity-50">
-                            Delete
-                          </button>
-                        </form>
-                      </span>
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 text-sm text-slate-600" lang="bn">{reply.body}</p>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <form action={savedReplyAction} className="mt-4 space-y-3 border-t border-slate-100 pt-4">
-              <input type="hidden" name="clientId" value={client.id} />
-              {hiddenReturn}
-              {editingReply && <input type="hidden" name="savedReplyId" value={editingReply.id} />}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label htmlFor="sr-title">Title</Label>
-                  <Input id="sr-title" name="title" required defaultValue={editingReply?.title ?? ""}
-                    placeholder="Price reply" />
+              <div className="max-w-[92%] rounded-2xl rounded-tl-md bg-slate-100 px-4 py-3">
+                <p className="whitespace-pre-wrap text-sm text-slate-800" lang="bn">{selected.text || "(no text)"}</p>
+                <p className="mt-1 text-[11px] text-slate-400">{relativeTime(selected.providerCreatedAt)} · post {selected.providerPostId}</p>
+              </div>
+              {threadReplies.length > 0 && (
+                <ul className="space-y-2">
+                  {threadReplies.map((r) => (
+                    <li key={r.id} className="ml-auto max-w-[92%] rounded-2xl rounded-tr-md bg-blue-50 px-4 py-3">
+                      <p className="text-xs font-semibold text-slate-700">{r.authorName} <span className="font-normal text-slate-400">· {relativeTime(r.providerCreatedAt)}</span></p>
+                      <p className="whitespace-pre-wrap text-sm text-slate-800" lang="bn">{r.text}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <InboxReplyForm
+                key={selected.id}
+                commentId={selected.id}
+                savedReplies={savedReplies.map((r) => ({ id: r.id, title: r.title, body: r.body, category: r.category }))}
+                canReply={canEdit}
+                returnParams={{ ...returnParams, page: String(safePage) }}
+                internalNote={selected.internalNote}
+                initialTab={params.tab ?? "reply"}
+              />
+
+              <form action={commentModerationAction} className="flex items-end gap-2 border-t border-slate-100 pt-3">
+                {hiddenReturn}
+                <div className="flex-1">
+                  <Label htmlFor="assigneeId">Assign to</Label>
+                  <select id="assigneeId" name="assigneeId" defaultValue={selected.assignedToId ?? ""}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-blue-400">
+                    <option value="">Unassigned</option>
+                    {members.map((m) => (
+                      <option key={m.user.id} value={m.user.id}>{m.user.name ?? m.user.email} ({m.role})</option>
+                    ))}
+                  </select>
                 </div>
-                <div>
-                  <Label htmlFor="sr-category">Category</Label>
-                  <Input id="sr-category" name="category" defaultValue={editingReply?.category ?? ""}
-                    placeholder="price / demo / order" />
-                </div>
-              </div>
-              <div>
-                <Label htmlFor="sr-body">Reply text</Label>
-                <Textarea id="sr-body" name="body" required rows={3} lang="bn"
-                  defaultValue={editingReply?.body ?? ""} />
-              </div>
-              <div className="flex gap-2">
-                <Button type="submit" name="intent" value={editingReply ? "update" : "create"}
-                  disabled={!canEdit}>
-                  {editingReply ? "Update saved reply" : "Add saved reply"}
-                </Button>
-                {editingReply && (
-                  <Link href={href({})} className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
-                    Cancel edit
-                  </Link>
-                )}
-              </div>
-            </form>
-          </Card>
-        </div>
+                <Button type="submit" name="intent" value="assign" variant="secondary" disabled={!canEdit}>Assign</Button>
+              </form>
+            </div>
+          )}
+        </Card>
       </div>
+
     </div>
   );
 }

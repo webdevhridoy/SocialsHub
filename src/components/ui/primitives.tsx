@@ -33,9 +33,9 @@ export function Label({ children, htmlFor }: { children: ReactNode; htmlFor?: st
   );
 }
 
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function Card({ children, className = "", id }: { children: ReactNode; className?: string; id?: string }) {
   return (
-    <div className={`rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card ${className}`}>
+    <div id={id} className={`rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card ${className}`}>
       {children}
     </div>
   );
