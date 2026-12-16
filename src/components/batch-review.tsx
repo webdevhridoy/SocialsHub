@@ -55,18 +55,28 @@ export function BatchReview({
 
   return (
     <div>
-      <h2 className="text-lg font-bold">Batch review</h2>
-      <p className="mt-1 text-sm text-slate-600">
+      <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+        <svg viewBox="0 0 24 24" className="h-5 w-5 text-blue-600" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M12 3l9 5-9 5-9-5 9-5zm-9 9l9 5 9-5M3 16l9 5 9-5" />
+        </svg>
+        Batch review
+      </h2>
+      <p className="mt-2 text-sm text-slate-600">
         Draft / in-review posts for {clientName}. Queue times: {queueTimesLabel}.
       </p>
 
       {posts.length === 0 ? (
-        <p className="mt-3 text-sm text-slate-500">
-          Nothing waiting for review. Create posts in the{" "}
-          <Link href="/dashboard/composer" className="font-semibold text-brand-700 hover:underline">
-            composer
-          </Link>
-          .
+        <p className="mt-3 flex items-start gap-2 rounded-xl bg-blue-50 px-3 py-2.5 text-sm text-slate-700 ring-1 ring-blue-100">
+          <svg viewBox="0 0 24 24" className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden>
+            <circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-8h.01" />
+          </svg>
+          <span>
+            Nothing waiting for review. Create posts in the{" "}
+            <Link href="/dashboard/composer" className="font-semibold text-blue-700 hover:underline">
+              composer
+            </Link>
+            .
+          </span>
         </p>
       ) : (
         <form action={batchPostAction} className="mt-3 space-y-3">
